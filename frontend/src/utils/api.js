@@ -64,7 +64,8 @@ export const explainAPI = {
 
 export const replayAPI = {
     demo: (scenario, signal) => api.post('/replays/demo', scenario, { signal }),
-    csv: scenario => api.post('/replays/csv', scenario),
+    csv: (scenario, signal) => api.post('/replays/csv', scenario, { signal }),
+    batchSource: (source, signal) => api.post('/replays/batch-source', source, { signal }),
     listSaved: () => api.get('/replays/runs'),
     save: record => api.post('/replays/runs', record.request, { headers: { 'Idempotency-Key': record.id } }),
     getSaved: id => api.get('/replays/runs/' + encodeURIComponent(id)),

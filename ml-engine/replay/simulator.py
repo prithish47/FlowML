@@ -1,10 +1,17 @@
 from datetime import date, timedelta
 from fractions import Fraction
+from functools import lru_cache
 from math import ceil
 
 
+@lru_cache(maxsize=2048)
+def trailing_forecast(observations):
+    """Cache only the numeric four-week window, independent of policy and cost."""
+    return Fraction(sum(observations), 4)
+
+
 def forecast_target(history, assumptions):
-    return ceil(Fraction(sum(history), 4) * (assumptions["lead_time"] + 1)) + assumptions["safety_stock"]
+    return ceil(trailing_forecast(tuple(history)) * (assumptions["lead_time"] + 1)) + assumptions["safety_stock"]
 
 
 def draft_order(weeks, demand, assumptions):
@@ -32,7 +39,7 @@ def simulate(weeks, demand, assumptions, use_forecast):
     for index in range(4, len(weeks)):
         week = weeks[index]
         history = demand[index - 4:index]
-        forecast = Fraction(sum(history), 4)
+        forecast = trailing_forecast(tuple(history))
         target = assumptions["baseline_target"]
         if use_forecast:
             target = forecast_target(history, assumptions)

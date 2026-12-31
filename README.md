@@ -195,3 +195,7 @@ Check `/api/health` for `database: connected` and `databaseMode: local`. The loo
 Put `config.json` and the source CSV in the ignored `replay-input/` folder. Set `source_file` relative to that folder and opt in using `enabled: true`. Start the worker with `docker compose --profile scheduler up -d --build replay-scheduler`. It checks once at startup and once per day in UTC, reloads the config on each check, and has a read-only input mount with no network access.
 
 Use `docker compose --profile scheduler run --rm replay-scheduler /input/config.json --state /reports/replays.sqlite3 --latest` to read the most recent stored report. Reports persist in the `flowml-replay-reports` volume. Set `enabled: false` or stop the scheduler service to pause it.
+
+### Compare multiple SKUs
+
+Open `/replay/batch` to load a CSV containing up to 25 SKUs. Use the same inventory settings for all SKUs in the batch. The UI shows how many SKUs have finished and lets you cancel the remaining requests while keeping completed ledgers available for export. Use the single SKU workspace for custom per-SKU settings, cost comparisons and saved account history.

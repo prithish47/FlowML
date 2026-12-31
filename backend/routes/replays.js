@@ -7,9 +7,15 @@ const engine = process.env.ML_ENGINE_URL || 'http://127.0.0.1:5001';
 function forward(endpoint) {
     return async (req, res) => {
         try {
-            const reply = await axios.post(engine + endpoint, req.body ?? {}, { timeout: 5000 });
+            const controller = new AbortController();
+            const abort = () => controller.abort();
+            res.once('close', abort);
+            const reply = await axios.post(engine + endpoint, req.body ?? {}, {
+                timeout: 5000, signal: controller.signal
+            }).finally(() => res.off('close', abort));
             return res.json(reply.data);
         } catch (error) {
+            if (res.destroyed) return;
             if (error.response?.status === 422) {
                 const issue = error.response.data.detail?.[0];
                 return res.status(422).json({
@@ -29,6 +35,7 @@ function forward(endpoint) {
 }
 
 router.post('/demo', express.json({ limit: '4kb' }), forward('/replay'));
+router.post('/batch-source', express.json({ limit: '1mb' }), forward('/replay/batch-source'));
 router.post('/csv', express.json({ limit: '1mb' }), forward('/replay/csv'));
 router.use((error, req, res, next) => {
     if (error.type === 'entity.too.large') return res.status(413).json({ error: 'CSV request is too large.' });

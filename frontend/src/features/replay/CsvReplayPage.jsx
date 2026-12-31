@@ -159,7 +159,7 @@ export default function CsvReplayPage() {
 
     return (
         <div className="replay-shell">
-            <header className="replay-header"><strong>FlowML</strong><Link to="/replay">Sample replay</Link></header>
+            <header className="replay-header"><strong>FlowML</strong><Link to="/replay/batch">Batch replay</Link><Link to="/replay">Sample replay</Link></header>
             <main className="replay-main">
                 <div className="replay-intro">
                     <h1>Inventory workspace</h1>

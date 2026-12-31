@@ -1,6 +1,7 @@
 from datetime import date, timedelta
 from hashlib import sha256
 import csv
+from io import StringIO
 import json
 from pathlib import Path
 from typing import Annotated, Literal
@@ -150,3 +151,43 @@ def run_csv(request: CsvRequest):
     if request.current_stock is not None:
         result["draft"] = draft_order(weeks, demand, assumptions)
     return result
+
+
+class BatchSource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    csv: Annotated[str, Field(min_length=1, max_length=250000)]
+    columns: CsvColumns
+
+
+@router.post("/replay/batch-source")
+def prepare_batch(source: BatchSource):
+    """Split a CSV into independent SKU inputs for the standard replay endpoint."""
+    try:
+        reader = csv.DictReader(StringIO(source.csv.lstrip("\ufeff"), newline=""), strict=True)
+        columns = list(source.columns.model_dump().values())
+        headers = reader.fieldnames or []
+        if len(set(columns)) != 3 or len(set(headers)) != len(headers) or not set(columns) <= set(headers):
+            raise ValueError("Map three distinct columns from a CSV with unique headers.")
+        groups = {}
+        for row in reader:
+            if None in row or any(value is None for value in row.values()):
+                raise ValueError(f"Row {reader.line_num} has the wrong number of fields.")
+            sku = row[source.columns.sku].strip()
+            if not sku:
+                raise ValueError(f"Row {reader.line_num} has an empty SKU.")
+            groups.setdefault(sku, []).append({column: row[column] for column in columns})
+            if len(groups) > 25 or len(groups[sku]) > 260:
+                raise ValueError("Batch limit is 25 SKUs and 260 weeks per SKU.")
+        if not groups:
+            raise ValueError("The CSV contains no data rows.")
+    except (ValueError, csv.Error) as error:
+        raise HTTPException(422, detail=[{"loc": ["body", "csv"], "msg": str(error)}]) from error
+
+    result = []
+    for sku, records in groups.items():
+        output = StringIO(newline="")
+        writer = csv.DictWriter(output, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(records)
+        result.append({"sku": sku, "csv": output.getvalue()})
+    return {"items": result}

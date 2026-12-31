@@ -154,3 +154,7 @@ The editor includes keyboard-accessible node creation and undo/redo, and the CSV
 The app profile in Docker Compose builds and runs the browser UI, Express API, Python engine and MongoDB together. The scheduler remains an optional profile. The inventory workspace includes a downloadable starter CSV so a first run can begin with known headers and complete weekly observations. [Laptop setup](README.md#run-the-complete-app-on-your-laptop)
 
 The release scope includes the self-hosted connector. Hosted adoption, paid pilots and capacity-driven changes for multi-SKU workloads remain separate from this release.
+
+### Batch replay
+
+The batch screen processes up to 25 SKUs with per-SKU ledgers, progress and cancellation of remaining requests. The Python engine caches the four-week numeric forecast window separately from policy and cost settings so unchanged inputs can be reused. Batch runs are coordinated by the browser and require the tab to stay open. The self-hosted scheduler handles unattended CSV refreshes independently.

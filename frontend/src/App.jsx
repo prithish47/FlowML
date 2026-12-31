@@ -4,6 +4,7 @@ import Login from './pages/Login';
 import Signup from './pages/Signup';
 import Dashboard from './pages/Dashboard';
 import ReplayPage from './features/replay/ReplayPage';
+import BatchReplayPage from './features/replay/BatchReplayPage';
 import CsvReplayPage from './features/replay/CsvReplayPage';
 import './index.css';
 
@@ -37,6 +38,7 @@ function AppRoutes() {
 
   return (
     <Routes>
+      <Route path="/replay/batch" element={<BatchReplayPage />} />
       <Route path="/replay/workspace" element={<CsvReplayPage />} />
       <Route path="/replay" element={<ReplayPage />} />
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
