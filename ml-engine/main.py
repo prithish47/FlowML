@@ -6,22 +6,30 @@ Receives pipeline definitions, executes them, and returns results.
 
 import os
 import json
-import shutil
+import re
 import asyncio
-from fastapi import FastAPI, UploadFile, File, HTTPException
+import sys
+import time
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import List, Dict, Any, Optional
 
-from pipeline_runner import run_pipeline
-from executors import EXECUTORS
+from replay.api import router as replay_router
 
 app = FastAPI(
     title="FlowML ML Engine",
     description="Python microservice for executing ML pipelines",
     version="1.0.0"
 )
+
+app.include_router(replay_router)
+
+WORKERS = asyncio.Semaphore(2)
+MODEL_DIR = Path(__file__).resolve().parent / "temp_models"
+MODEL_TTL = 7 * 24 * 60 * 60
 
 # CORS
 app.add_middleware(
@@ -31,14 +39,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Upload directory
-UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
-os.makedirs(UPLOAD_DIR, exist_ok=True)
-
-# Track uploaded files
-uploaded_files_registry: Dict[str, str] = {}
-
 
 # ─── Models ──────────────────────────────────────────────────────────────────
 
@@ -58,7 +58,8 @@ class EdgeData(BaseModel):
 class PipelineRequest(BaseModel):
     nodes: List[NodeData]
     edges: List[EdgeData]
-    uploaded_files: Optional[Dict[str, str]] = None
+    file_ids: List[str] = []
+    owner: Optional[str] = None
 
 
 # ─── Routes ──────────────────────────────────────────────────────────────────
@@ -68,43 +69,26 @@ def health_check():
     return {"status": "ok", "service": "flowml-ml-engine", "version": "1.0.0"}
 
 
-@app.post("/upload")
-async def upload_file(file: UploadFile = File(...)):
-    """Handle CSV file upload."""
-    if not file.filename.endswith(".csv"):
-        raise HTTPException(status_code=400, detail="Only CSV files are supported")
-
-    # Check file size (5MB limit)
-    contents = await file.read()
-    size_mb = len(contents) / (1024 * 1024)
-    if size_mb > 5:
-        raise HTTPException(status_code=400, detail=f"File too large ({size_mb:.1f}MB). Max 5MB allowed on Free plan.")
-
-    file_path = os.path.join(UPLOAD_DIR, file.filename)
-    with open(file_path, "wb") as f:
-        f.write(contents)
-
-    file_id = file.filename
-    uploaded_files_registry[file_id] = file_path
-
-    return {
-        "fileId": file_id,
-        "fileName": file.filename,
-        "sizeMB": round(size_mb, 2),
-        "path": file_path
-    }
-
-
 @app.post("/execute-pipeline")
 async def execute_pipeline(request: PipelineRequest):
     """Execute a complete ML pipeline."""
     nodes = [n.dict() for n in request.nodes]
     edges = [e.dict() for e in request.edges]
 
-    # Merge uploaded files
-    files = {**uploaded_files_registry}
-    if request.uploaded_files:
-        files.update(request.uploaded_files)
+    if request.owner is not None and not re.fullmatch(r"[a-f0-9]{24}", request.owner):
+        raise HTTPException(status_code=422, detail="Invalid owner")
+    files = {}
+    uploads_root = Path(__file__).resolve().parent.parent / "backend/uploads/private"
+    for file_id in request.file_ids:
+        if not request.owner or not re.fullmatch(r"[a-f0-9-]{36}", file_id):
+            raise HTTPException(status_code=422, detail="Invalid uploaded file ID")
+        candidate = uploads_root / request.owner / file_id
+        try:
+            if candidate.is_symlink() or not candidate.is_file() or time.time() - candidate.stat().st_mtime > MODEL_TTL:
+                raise HTTPException(status_code=404, detail="Uploaded CSV is missing or expired")
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=404, detail="Uploaded CSV is missing") from error
+        files[file_id] = str(candidate)
 
     # Validate node count (free tier: max 10)
     if len(nodes) > 10:
@@ -113,26 +97,54 @@ async def execute_pipeline(request: PipelineRequest):
             detail=f"Free plan allows max 10 nodes. You have {len(nodes)}."
         )
 
-    # Run pipeline
-    result = await asyncio.to_thread(
-        run_pipeline,
-        nodes=nodes,
-        edges=edges,
-        executors=EXECUTORS,
-        uploaded_files=files,
-        timeout=30
-    )
-
-    return result
+    if not nodes or len(edges) > 100:
+        raise HTTPException(status_code=422, detail="Provide 1–10 nodes and at most 100 edges.")
+    payload = json.dumps({
+        "nodes": nodes, "edges": edges, "uploaded_files": files, "owner": request.owner,
+    }).encode()
+    try:
+        await asyncio.wait_for(WORKERS.acquire(), timeout=1)
+    except TimeoutError as error:
+        raise HTTPException(status_code=503, detail="Workers are busy. Try again shortly.") from error
+    try:
+        if MODEL_DIR.is_dir():
+            for model in MODEL_DIR.glob("*_model.pkl"):
+                try:
+                    if time.time() - model.stat().st_mtime > MODEL_TTL:
+                        model.unlink()
+                except FileNotFoundError:
+                    pass
+        worker = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "pipeline_worker", cwd=Path(__file__).resolve().parent,
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        try:
+            stdout, _ = await asyncio.wait_for(worker.communicate(payload), timeout=30)
+        except TimeoutError as error:
+            raise HTTPException(status_code=504, detail="Execution exceeded 30 seconds.") from error
+        finally:
+            if worker.returncode is None:
+                try:
+                    worker.kill()
+                except ProcessLookupError:
+                    pass
+                await worker.wait()
+        if worker.returncode != 0:
+            raise HTTPException(status_code=500, detail="The pipeline worker failed.")
+        return json.loads(stdout)
+    finally:
+        WORKERS.release()
 
 
 @app.get("/download-model/{model_file_id}")
 async def download_model(model_file_id: str):
     """Retrieve a trained model file."""
-    models_dir = os.path.join(os.path.dirname(__file__), "temp_models")
-    file_path = os.path.join(models_dir, f"{model_file_id}_model.pkl")
+    if not re.fullmatch(r"[a-f0-9]{24}_[a-f0-9]{32}_[0-9]+", model_file_id):
+        raise HTTPException(status_code=404, detail="Model file not found")
+    file_path = MODEL_DIR / f"{model_file_id}_model.pkl"
 
-    if not os.path.exists(file_path):
+    if not file_path.is_file() or time.time() - file_path.stat().st_mtime > MODEL_TTL:
         raise HTTPException(status_code=404, detail="Model file not found")
 
     return FileResponse(
@@ -154,4 +166,4 @@ def get_schema():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=5001)
+    uvicorn.run(app, host="127.0.0.1", port=5001)

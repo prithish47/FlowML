@@ -1,8 +1,21 @@
 import { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 import { applyNodeChanges, applyEdgeChanges } from '@xyflow/react';
+import { NODE_TYPES, FREE_TIER_LIMITS } from '../utils/nodeDefinitions';
 import { executeAPI, pipelineAPI, uploadAPI } from '../utils/api';
 
 const PipelineContext = createContext(null);
+
+function captureGraph(nodes, edges) {
+    return {
+        nodes: nodes.map(({ id, type, position, data }) => ({
+            id, type, position,
+            data: Object.fromEntries(Object.entries(data).filter(([key]) => key !== 'status' && key !== 'error'))
+        })),
+        edges: edges.map(({ id, type, source, target, sourceHandle, targetHandle, animated }) => ({
+            id, type, source, target, sourceHandle, targetHandle, animated
+        }))
+    };
+}
 
 export function PipelineProvider({ children }) {
     const [nodes, setNodes] = useState([]);
@@ -24,6 +37,65 @@ export function PipelineProvider({ children }) {
     const [saveStatus, setSaveStatus] = useState('saved'); // saved | unsaved | saving
     const autoSaveTimerRef = useRef(null);
     const isInitialLoad = useRef(true);
+
+    const history = useRef({ current: captureGraph([], []), past: [], future: [] });
+    const [historyAvailability, setHistoryAvailability] = useState({ undo: false, redo: false });
+
+    const updateHistoryAvailability = useCallback(() => {
+        setHistoryAvailability({
+            undo: history.current.past.length > 0, redo: history.current.future.length > 0
+        });
+    }, []);
+
+    const resetHistory = useCallback((nextNodes, nextEdges) => {
+        history.current = { current: captureGraph(nextNodes, nextEdges), past: [], future: [] };
+        updateHistoryAvailability();
+    }, [updateHistoryAvailability]);
+
+    useEffect(() => {
+        if (nodes.some(node => node.dragging)) return;
+        const graph = captureGraph(nodes, edges);
+        const stack = history.current;
+        if (JSON.stringify(graph) === JSON.stringify(stack.current)) return;
+        stack.past = [...stack.past.slice(-49), stack.current];
+        stack.current = graph;
+        stack.future = [];
+        updateHistoryAvailability();
+    }, [nodes, edges, updateHistoryAvailability]);
+
+    const restoreHistory = useCallback(direction => {
+        if (isLocked || executionState === 'running') return;
+        const stack = history.current;
+        const [from, to] = direction === 'undo' ? [stack.past, stack.future] : [stack.future, stack.past];
+        const snapshot = from.pop();
+        if (!snapshot) return;
+        to.push(stack.current);
+        stack.current = snapshot;
+        setNodes(snapshot.nodes);
+        setEdges(snapshot.edges);
+        setSelectedNodeId(null);
+        setResults(null);
+        setLogs([]);
+        setExecutionState('idle');
+        setModelDownloadAvailable(false);
+        setModelFileId(null);
+        updateHistoryAvailability();
+    }, [executionState, isLocked, updateHistoryAvailability]);
+
+    const addNode = useCallback((kind, position) => {
+        const definition = NODE_TYPES[kind];
+        if (!definition || isLocked || executionState === 'running' || nodes.length >= FREE_TIER_LIMITS.maxNodesPerWorkflow) return;
+        const id = kind + '-' + crypto.randomUUID();
+        const config = Object.fromEntries(Object.entries(definition.config || {}).map(
+            ([key, field]) => [key, field.default ?? '']
+        ));
+        setNodes(previous => [...previous, {
+            id, type: 'custom', position: position || { x: 90 + (previous.length % 3) * 220, y: 80 + Math.floor(previous.length / 3) * 150 },
+            data: { label: definition.label, nodeType: kind, icon: definition.icon, category: definition.category,
+                description: definition.description, inputs: definition.inputs, outputs: definition.outputs, config, status: 'idle' }
+        }]);
+        setSelectedNodeId(id);
+    }, [executionState, isLocked, nodes.length]);
 
     const savePipeline = useCallback(async (currentData = null) => {
         setSaveStatus('saving');
@@ -60,7 +132,7 @@ export function PipelineProvider({ children }) {
         }
 
         autoSaveTimerRef.current = setTimeout(() => {
-            savePipeline();
+            savePipeline().catch(() => {});
         }, 2000);
 
         return () => {
@@ -142,8 +214,6 @@ export function PipelineProvider({ children }) {
     const uploadFile = useCallback(async (file) => {
         const res = await uploadAPI.uploadCSV(file);
         const fileData = res.data;
-        // Map fileId to absolute path for the ML engine
-        setUploadedFiles(prev => ({ ...prev, [fileData.fileId]: fileData.path }));
         return fileData.fileId;
     }, []);
 
@@ -159,11 +229,11 @@ export function PipelineProvider({ children }) {
         }
 
         setExecutionState('running');
-        setLogs([{ time: new Date().toLocaleTimeString(), type: 'info', message: 'Initializing enterprise execution engine...' }]);
+        setLogs([{ time: new Date().toLocaleTimeString(), type: 'info', message: 'Running pipeline…' }]);
         setResults(null);
 
         // Reset node statuses
-        setNodes(nds => nds.map(n => ({ ...n, data: { ...n.data, status: 'running', error: null } })));
+        setNodes(nds => nds.map(n => ({ ...n, data: { ...n.data, status: 'idle', error: null } })));
 
         try {
             const res = await executeAPI.run(nodes, edges, uploadedFiles, currentPipelineId);
@@ -176,8 +246,8 @@ export function PipelineProvider({ children }) {
                     ...n,
                     data: {
                         ...n.data,
-                        status: nodeRes || 'success',
-                        error: data.errors?.[n.id] || null
+                        status: nodeRes || 'idle',
+                        error: nodeRes === 'failed' ? data.error : null
                     }
                 };
             }));
@@ -203,7 +273,7 @@ export function PipelineProvider({ children }) {
 
             return data;
         } catch (err) {
-            const errMsg = err.response?.data?.error || err.message;
+            const errMsg = err.response?.data?.error || (typeof err.response?.data?.detail === 'string' ? err.response.data.detail : err.message);
             setExecutionState('failed');
             setLogs(prev => [...prev, { time: new Date().toLocaleTimeString(), type: 'error', message: errMsg }]);
             setNodes(nds => nds.map(n => ({ ...n, data: { ...n.data, status: 'failed', error: 'Pipeline interrupted' } })));
@@ -212,9 +282,13 @@ export function PipelineProvider({ children }) {
     }, [nodes, edges, uploadedFiles, pipelineId, savePipeline]);
 
     const loadPipeline = useCallback(async (id) => {
-        isInitialLoad.current = true; // Prevent auto-save from firing during load
         const res = await pipelineAPI.get(id);
         const p = res.data.pipeline;
+        isInitialLoad.current = true;
+        resetHistory(p.nodes || [], p.edges || []);
+        setSelectedNodeId(null);
+        setModelDownloadAvailable(false);
+        setModelFileId(null);
         
         setPipelineId(p._id);
         setPipelineName(p.name);
@@ -228,10 +302,9 @@ export function PipelineProvider({ children }) {
             setLogs(lastRun.logs || []);
             setExecutionState(lastRun.status || 'idle');
             
-            // If model was generated, mark it available (simplified check)
-            if (lastRun.metrics && Object.keys(lastRun.metrics).length > 0) {
+            if (lastRun.modelFileId) {
                 setModelDownloadAvailable(true);
-                setModelFileId(lastRun.runId);
+                setModelFileId(lastRun.modelFileId);
             }
         } else {
             setResults(null);
@@ -240,10 +313,11 @@ export function PipelineProvider({ children }) {
         }
         
         setSaveStatus('saved');
-    }, []);
+    }, [resetHistory]);
 
     const clearPipeline = useCallback(() => {
         isInitialLoad.current = true;
+        resetHistory([], []);
         setNodes([]);
         setEdges([]);
         setSelectedNodeId(null);
@@ -257,19 +331,21 @@ export function PipelineProvider({ children }) {
         setModelFileId(null);
         setHasDismissedOnboarding(false);
         setSaveStatus('saved');
-    }, []);
+    }, [resetHistory]);
 
-    const downloadModel = useCallback(() => {
+    const downloadModel = useCallback(async () => {
         if (!modelDownloadAvailable || !modelFileId) return;
-
-        // Use a hidden anchor tag to trigger the browser download
-        const url = `${executeAPI.baseURL}/execute/download-model/${modelFileId}`;
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', `model_${modelFileId}.pkl`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        try {
+            const response = await executeAPI.download(modelFileId);
+            const url = URL.createObjectURL(response.data);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `model_${modelFileId}.pkl`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch {
+            setLogs(previous => [...previous, { type: 'error', time: new Date().toLocaleTimeString(), message: 'Model download unavailable. Run the pipeline again.' }]);
+        }
     }, [modelDownloadAvailable, modelFileId]);
 
     return (
@@ -286,7 +362,7 @@ export function PipelineProvider({ children }) {
             uploadedFiles, setUploadedFiles,
             isLocked, setIsLocked,
             clipboard, copyToClipboard, pasteFromClipboard, duplicateNodes,
-            deleteNodes, deleteEdges,
+            deleteNodes, deleteEdges, addNode, restoreHistory, historyAvailability,
             uploadFile,
             runPipeline,
             savePipeline,

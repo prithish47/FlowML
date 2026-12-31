@@ -33,19 +33,31 @@ export default function MetricsDashboard({ results }) {
     const metricCards = isComparison
         ? [
             { label: 'Best Model', value: comparisonResult.best_model?.replace(/_/g, ' ').toUpperCase(), color: '#2563eb' },
-            { label: 'Best R² Score', value: comparisonResult.best_score, color: '#16a34a' },
+            { label: comparisonResult.problem_type === 'classification' ? 'Best macro F1' : 'Best R² score', value: comparisonResult.best_score, color: '#16a34a' },
             { label: 'Models Compared', value: comparisonResult.total_models, color: '#8b5cf6' },
             { label: 'Problem Type', value: comparisonResult.problem_type?.toUpperCase(), color: '#0891b2' },
-        ].filter(m => m.value !== undefined)
+        ].filter(m => m.value != null)
         : [
-            { label: 'R² Core Accuracy', value: metrics.r2_score, color: '#2563eb' },
+            { label: 'Accuracy', value: metrics.accuracy, color: '#2563eb' },
+            { label: 'Macro F1', value: metrics.macro_f1, color: '#16a34a' },
+            { label: 'R² score', value: metrics.r2_score, color: '#2563eb' },
             { label: 'RMS Error (RMSE)', value: metrics.rmse, color: '#0891b2' },
             { label: 'Mean Absolute Err', value: metrics.mae, color: '#ca8a04' },
             { label: 'Evaluation Samples', value: metrics.test_samples, color: '#16a34a' },
-        ].filter(m => m.value !== undefined);
+        ].filter(m => m.value != null);
 
     return (
         <div className="space-y-8 max-w-6xl mx-auto">
+            {metrics.confusion_matrix && <div className="overflow-x-auto bg-white rounded-xl p-4">
+                <table className="w-full text-sm text-right">
+                    <caption className="text-left font-semibold p-2">Confusion matrix · actual rows, predicted columns</caption>
+                    <thead><tr><th scope="col">Class</th>{metrics.class_labels.map(label => <th scope="col" key={label}>{label}</th>)}</tr></thead>
+                    <tbody>{metrics.confusion_matrix.map((row, index) => <tr key={metrics.class_labels[index]}>
+                        <th scope="row">{metrics.class_labels[index]}</th>
+                        {row.map((count, column) => <td key={metrics.class_labels[column]}>{count}</td>)}
+                    </tr>)}</tbody>
+                </table>
+            </div>}
             {/* Metric Cards */}
             <div className="grid grid-cols-4 gap-6">
                 {metricCards.map((m, i) => (
@@ -96,8 +108,8 @@ export default function MetricsDashboard({ results }) {
                                 <tr className="bg-[#f8fafc] border-b border-black/5">
                                     <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider">Rank</th>
                                     <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider">Model</th>
-                                    <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider text-right">R² Score</th>
-                                    <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider text-right">RMSE</th>
+                                    <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider text-right">{comparisonResult.problem_type === 'classification' ? 'Macro F1' : 'R² score'}</th>
+                                    <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider text-right">{comparisonResult.problem_type === 'classification' ? 'Accuracy' : 'RMSE'}</th>
                                     <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider text-right">MAE</th>
                                     <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider text-right">Samples</th>
                                     <th className="px-5 py-3 text-[10px] font-bold text-[#64748b] uppercase tracking-wider text-center">Status</th>
@@ -135,11 +147,11 @@ export default function MetricsDashboard({ results }) {
                                         </td>
                                         <td className="px-5 py-4 text-right">
                                             <span className={`text-[13px] font-bold tabular-nums ${r.is_best ? 'text-[#16a34a]' : 'text-[#475569]'}`}>
-                                                {r.r2_score?.toFixed(4)}
+                                                {r.score?.toFixed(4)}
                                             </span>
                                         </td>
                                         <td className="px-5 py-4 text-right">
-                                            <span className="text-[13px] font-medium text-[#64748b] tabular-nums">{r.rmse?.toFixed(4)}</span>
+                                            <span className="text-[13px] font-medium text-[#64748b] tabular-nums">{(comparisonResult.problem_type === 'classification' ? r.accuracy : r.rmse)?.toFixed(4)}</span>
                                         </td>
                                         <td className="px-5 py-4 text-right">
                                             <span className="text-[13px] font-medium text-[#64748b] tabular-nums">{r.mae?.toFixed(4)}</span>
@@ -178,7 +190,7 @@ export default function MetricsDashboard({ results }) {
                 >
                     <h4 className="text-[11px] font-bold text-[#475569] uppercase tracking-[0.2em] mb-6 flex items-center gap-2">
                         <div className="w-1.5 h-1.5 rounded-full bg-[#2563eb]" />
-                        R² Score Comparison
+                        {comparisonResult.problem_type === 'classification' ? 'Macro F1 comparison' : 'R² score comparison'}
                     </h4>
                     <div className="h-[calc(100%-40px)]">
                         <ResponsiveContainer width="100%" height="100%">
@@ -199,9 +211,9 @@ export default function MetricsDashboard({ results }) {
                                 />
                                 <Tooltip
                                     contentStyle={{ background: '#ffffff', border: '1px solid rgba(0,0,0,0.05)', borderRadius: '12px', fontSize: '11px', boxShadow: '0 10px 30px rgba(0,0,0,0.08)' }}
-                                    formatter={(value) => [value?.toFixed(4), 'R² Score']}
+                                    formatter={(value) => [value?.toFixed(4), comparisonResult.problem_type === 'classification' ? 'Macro F1' : 'R² score']}
                                 />
-                                <Bar dataKey="r2_score" radius={[6, 6, 0, 0]} barSize={60}>
+                                <Bar dataKey="score" radius={[6, 6, 0, 0]} barSize={60}>
                                     {chartData.model_comparison.map((entry, index) => (
                                         <Cell
                                             key={`cell-${index}`}
@@ -219,7 +231,7 @@ export default function MetricsDashboard({ results }) {
             {/* Standard Charts (for single model or also shown in comparison) */}
             <div className="grid grid-cols-2 gap-8 min-h-[450px]">
                 {/* Prediction Chart */}
-                {chartData.predictions && chartData.predictions.length > 0 && (
+                {metrics.problem_type !== 'classification' && chartData.predictions && chartData.predictions.length > 0 && (
                     <div className="bg-[#ffffff] rounded-2xl border border-black/5 p-6 shadow-xl flex flex-col">
                         <div className="flex items-center justify-between mb-8">
                             <h4 className="text-[11px] font-bold text-[#475569] uppercase tracking-[0.2em] flex items-center gap-2">

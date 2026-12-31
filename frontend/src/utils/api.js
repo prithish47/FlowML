@@ -34,7 +34,7 @@ export const pipelineAPI = {
 
 // Execute API
 export const executeAPI = {
-    baseURL: API_BASE,
+    download: id => api.get('/execute/download-model/' + encodeURIComponent(id), { responseType: 'blob' }),
     run: (nodes, edges, uploaded_files, pipelineId = null) =>
         api.post('/execute', { nodes, edges, uploaded_files, pipelineId })
 };
@@ -60,6 +60,15 @@ export const explainAPI = {
     explainPipeline: (nodes, edges) => api.post('/explain-pipeline', { nodes, edges }),
     askQuestion: (question, explanationContext, compactPipeline) =>
         api.post('/pipeline-question', { question, explanationContext, compactPipeline })
+};
+
+export const replayAPI = {
+    demo: (scenario, signal) => api.post('/replays/demo', scenario, { signal }),
+    csv: scenario => api.post('/replays/csv', scenario),
+    listSaved: () => api.get('/replays/runs'),
+    save: record => api.post('/replays/runs', record.request, { headers: { 'Idempotency-Key': record.id } }),
+    getSaved: id => api.get('/replays/runs/' + encodeURIComponent(id)),
+    removeSaved: id => api.delete('/replays/runs/' + encodeURIComponent(id))
 };
 
 export default api;

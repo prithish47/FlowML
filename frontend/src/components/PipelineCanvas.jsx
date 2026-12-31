@@ -60,7 +60,7 @@ export default function PipelineCanvas() {
 
     const {
         nodes = [],
-        setNodes,
+        addNode,
         edges = [],
         setEdges,
         onNodesChange,
@@ -99,17 +99,9 @@ export default function PipelineCanvas() {
 
             if (!sourceDef || !targetDef) return false;
 
-            // Validate based on common keys in inputs/outputs
-            const hasCommonKey = sourceDef.outputs.some(outputKey => 
-                targetDef.inputs.includes(outputKey)
-            );
-
-            if (!hasCommonKey) {
-                console.warn(`[Pipeline] Invalid connection: ${sourceDef.label} outputs [${sourceDef.outputs}] do not match ${targetDef.label} inputs [${targetDef.inputs}]`);
-                return false;
-            }
-
-            return true;
+            const { sourceHandle, targetHandle } = connection;
+            return sourceHandle === targetHandle &&
+                sourceDef.outputs.includes(sourceHandle) && targetDef.inputs.includes(targetHandle);
         },
         [edges, isLocked, nodes]
     );
@@ -118,7 +110,7 @@ export default function PipelineCanvas() {
         (params) => {
             if (!isValidConnection(params)) return;
             setEdges((eds) => {
-                const filtered = eds.filter(
+                const filtered = params.targetHandle === 'metrics' ? eds : eds.filter(
                     (e) => !(e.target === params.target && (e.targetHandle ?? null) === (params.targetHandle ?? null))
                 );
                 return addEdge(
@@ -158,30 +150,9 @@ export default function PipelineCanvas() {
                 y: event.clientY,
             });
 
-            const nodeDef = NODE_TYPES[type];
-            if (!nodeDef) return;
-
-            const newNodeId = `${type}-${Date.now()}`;
-            const newNode = {
-                id: newNodeId,
-                type: 'custom',
-                position,
-                data: {
-                    label: nodeDef.label,
-                    nodeType: type,
-                    icon: nodeDef.icon,
-                    category: nodeDef.category,
-                    description: nodeDef.description,
-                    inputs: nodeDef.inputs,
-                    outputs: nodeDef.outputs,
-                    config: Object.keys(nodeDef.config || {}).reduce((acc, key) => ({ ...acc, [key]: '' }), {}),
-                    status: 'idle',
-                },
-            };
-
-            setNodes((nds) => [...nds, newNode]);
+            addNode(type, position);
         },
-        [reactFlowInstance, setNodes]
+        [reactFlowInstance, addNode]
     );
 
     const onConnectStart = useCallback(() => setIsConnecting(true), []);

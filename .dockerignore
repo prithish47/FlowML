@@ -1,0 +1,11 @@
+.git
+**/.env
+**/.env.*
+**/node_modules
+**/.venv
+**/__pycache__
+**/dist
+**/uploads
+**/temp_models
+replay-input
+**/*.log

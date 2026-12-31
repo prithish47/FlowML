@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Search, ChevronDown, Database, Cpu, Brain, BarChart3, Zap, Cloud } from 'lucide-react';
-import { NODE_TYPES, CATEGORIES, PRO_FEATURES } from '../utils/nodeDefinitions';
+import { NODE_TYPES, CATEGORIES, PRO_FEATURES, FREE_TIER_LIMITS } from '../utils/nodeDefinitions';
+import { usePipeline } from '../context/PipelineContext';
 import FreeTierBanner from './FreeTierBanner';
 
 const iconMap = {
@@ -8,6 +9,8 @@ const iconMap = {
 };
 
 export default function NodeSidebar() {
+    const { nodes, addNode, executionState, isLocked } = usePipeline();
+    const libraryDisabled = isLocked || executionState === 'running' || nodes.length >= FREE_TIER_LIMITS.maxNodesPerWorkflow;
     const [searchTerm, setSearchTerm] = useState('');
     const [expandedCategories, setExpandedCategories] = useState(
         Object.keys(CATEGORIES).reduce((acc, cat) => ({ ...acc, [cat]: true }), {})
@@ -97,9 +100,13 @@ export default function NodeSidebar() {
                                     <div className="grid grid-cols-1 gap-3 mt-2">
                                         {category.nodes.length > 0 ? (
                                             category.nodes.map(node => (
-                                                <div
+                                                <button
                                                     key={node.id}
-                                                    draggable
+                                                    type="button"
+                                                    disabled={libraryDisabled}
+                                                    aria-label={`Add ${node.label}`}
+                                                    onClick={() => addNode(node.id)}
+                                                    draggable={!libraryDisabled}
                                                     onDragStart={(e) => onDragStart(e, node.id, node.label)}
                                                     className="p-2.5 flex items-center gap-3 rounded-lg bg-white border border-[#e2e8f0] shadow-sm hover:shadow hover:border-[#2563eb]/40 cursor-grab active:cursor-grabbing transition-all group"
                                                 >
@@ -114,7 +121,7 @@ export default function NodeSidebar() {
                                                             {node.id.replace('_', ' ')}
                                                         </span>
                                                     </div>
-                                                </div>
+                                                </button>
                                             ))
                                         ) : searchTerm && (
                                             <div className="py-6 text-center border-2 border-dashed border-[#e2e8f0] rounded-xl bg-[#f8fafc]">

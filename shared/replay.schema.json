@@ -1,0 +1,88 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "initial_stock": {
+      "default": 3,
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Initial Stock",
+      "type": "integer"
+    },
+    "baseline_target": {
+      "anyOf": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": 3,
+      "title": "Baseline Target"
+    },
+    "safety_stock": {
+      "default": 0,
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Safety Stock",
+      "type": "integer"
+    },
+    "lead_time": {
+      "default": 1,
+      "maximum": 12,
+      "minimum": 1,
+      "title": "Lead Time",
+      "type": "integer"
+    },
+    "holding_cost": {
+      "anyOf": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": 1,
+      "title": "Holding Cost"
+    },
+    "shortage_cost": {
+      "anyOf": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": 5,
+      "title": "Shortage Cost"
+    },
+    "sample_id": {
+      "enum": [
+        "demand-spike",
+        "demand-drop"
+      ],
+      "title": "Sample Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "sample_id"
+  ],
+  "title": "DemoRequest",
+  "type": "object",
+  "$comment": "Demo request. The CSV replay request schema is in replay-csv.schema.json."
+}

@@ -1,6 +1,7 @@
 const express = require('express');
 const axios = require('axios');
 const auth = require('../middleware/auth');
+const { resolveUpload, ownerPattern } = require('./privateFiles');
 const Pipeline = require('../models/Pipeline');
 
 const router = express.Router();
@@ -9,7 +10,7 @@ const ML_ENGINE_URL = process.env.ML_ENGINE_URL || 'http://localhost:5001';
 // POST /api/execute – Execute pipeline via Python ML engine
 router.post('/', auth, async (req, res) => {
     try {
-        const { nodes, edges, uploaded_files, pipelineId } = req.body;
+        const { nodes, edges, pipelineId } = req.body;
 
         if (!nodes || !Array.isArray(nodes) || nodes.length === 0) {
             return res.status(400).json({ error: 'Pipeline must have at least one node.' });
@@ -22,13 +23,31 @@ router.post('/', auth, async (req, res) => {
             });
         }
 
+        const owner = req.user.userId;
+        if (typeof owner !== 'string' || !ownerPattern.test(owner)) {
+            return res.status(401).json({ error: 'Invalid user identity.' });
+        }
+        if (pipelineId && (typeof pipelineId !== 'string' || !ownerPattern.test(pipelineId) ||
+            !await Pipeline.exists({ _id: pipelineId, userId: owner }))) {
+            return res.status(404).json({ error: 'Pipeline not found.' });
+        }
+
+        const file_ids = new Set();
+        for (const node of nodes) {
+            if ((node?.data?.nodeType || node?.type) !== 'csv_upload') continue;
+            const id = node.data?.config?.fileId;
+            const file = await resolveUpload(owner, id);
+            if (!file) return res.status(400).json({ error: 'Upload the CSV again before running this pipeline.' });
+            file_ids.add(id);
+        }
+
         const startTime = Date.now();
 
         // Forward to Python ML engine
         const response = await axios.post(`${ML_ENGINE_URL}/execute-pipeline`, {
             nodes,
             edges,
-            uploaded_files
+            file_ids: [...file_ids], owner
         }, {
             timeout: 35000  // 35s (buffer over the 30s execution timeout)
         });
@@ -41,6 +60,7 @@ router.post('/', auth, async (req, res) => {
             try {
                 const runData = {
                     runId: results.run_id || `run_${Date.now()}`,
+                    modelFileId: results.model_file_id,
                     executedAt: new Date(),
                     metrics: results.results || {},
                     logs: results.logs || [],
@@ -50,7 +70,7 @@ router.post('/', auth, async (req, res) => {
                 };
 
                 // Keep only the latest run for now, but in an array as requested
-                await Pipeline.findByIdAndUpdate(pipelineId, {
+                await Pipeline.findOneAndUpdate({ _id: pipelineId, userId: owner }, {
                     $set: { 
                         runs: [runData],
                         status: results.success ? 'completed' : 'failed'
@@ -76,13 +96,17 @@ router.post('/', auth, async (req, res) => {
 });
 
 // GET /api/execute/download-model/:id – Proxy model download
-router.get('/download-model/:id', async (req, res) => {
+router.get('/download-model/:id', auth, async (req, res) => {
     try {
         const { id } = req.params;
+        if (!/^[a-f0-9]{24}_[a-f0-9]{32}_[0-9]+$/.test(id) ||
+            !id.startsWith(req.user.userId + '_')) {
+            return res.status(404).json({ error: 'Model file not found.' });
+        }
         const response = await axios({
             method: 'get',
             url: `${ML_ENGINE_URL}/download-model/${id}`,
-            responseType: 'stream'
+            responseType: 'stream', timeout: 5000
         });
 
         res.setHeader('Content-Type', 'application/octet-stream');

@@ -213,8 +213,8 @@ function buildReactFlowGraph(pipelineInfo) {
 
     // ─── 3. Train/Test Split ─────────────────────────────────────────────
     let splitId = null;
-    if (intent.include_split) {
-        splitId = addNode('train_test_split', {}, CENTER_X, currentY);
+    {
+        splitId = addNode('train_test_split', { problem_type: intent.problem_type }, CENTER_X, currentY);
         addEdge(lastSharedId, splitId, lastSharedOutput, 'dataframe');
         lastSharedId = splitId;
         currentY += 150;
@@ -335,8 +335,8 @@ router.post('/', auth, async (req, res) => {
         const { nodes, edges } = buildReactFlowGraph(pipelineInfo);
 
         // Free tier check
-        if (nodes.length > 15) {
-            return res.status(400).json({ error: 'Generated pipeline exceeds free tier limits (max 15 nodes).' });
+        if (nodes.length > 10) {
+            return res.status(400).json({ error: 'Generated pipeline exceeds free tier limits (max 10 nodes).' });
         }
 
         res.json({

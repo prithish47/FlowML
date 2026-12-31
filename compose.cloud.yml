@@ -1,0 +1,17 @@
+services:
+  frontend:
+    build:
+      secrets: [flowml-build-ca]
+  backend:
+    build:
+      secrets: [flowml-build-ca]
+  engine:
+    build:
+      secrets: [flowml-build-ca]
+  replay-scheduler:
+    build:
+      secrets: [flowml-build-ca]
+
+secrets:
+  flowml-build-ca:
+    file: ${FLOWML_CA_BUNDLE:-/etc/ssl/certs/ca-certificates.crt}

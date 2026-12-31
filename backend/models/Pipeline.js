@@ -26,6 +26,7 @@ const pipelineSchema = new mongoose.Schema({
     },
     runs: [{
         runId: String,
+        modelFileId: String,
         executedAt: { type: Date, default: Date.now },
         metrics: { type: Object, default: {} },
         logs: { type: Array, default: [] },

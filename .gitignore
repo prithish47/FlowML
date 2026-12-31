@@ -35,3 +35,6 @@ PROJECT_ANALYSIS.md
 
 # Utility scripts
 start_all.ps1
+
+# Local scheduling input and reports
+replay-input/

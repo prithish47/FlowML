@@ -92,6 +92,9 @@ export default function Login() {
                             Create Workspace
                         </Link>
                     </p>
+                    <Link to="/replay" className="block text-center text-sm font-semibold text-[#245943] underline">
+                        Try inventory replay as a guest
+                    </Link>
                 </form>
             </div>
         </div>

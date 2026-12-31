@@ -1,24 +1,14 @@
 const express = require('express');
 const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
+const { randomUUID } = require('crypto');
 const auth = require('../middleware/auth');
+const { prepareUploads } = require('./privateFiles');
 
 const router = express.Router();
-
-// Ensure uploads directory exists
-const uploadDir = path.join(__dirname, '..', 'uploads');
-if (!fs.existsSync(uploadDir)) {
-    fs.mkdirSync(uploadDir, { recursive: true });
-}
-
-// Multer config
 const storage = multer.diskStorage({
-    destination: (req, file, cb) => cb(null, uploadDir),
-    filename: (req, file, cb) => {
-        const uniqueName = `${Date.now()}-${file.originalname}`;
-        cb(null, uniqueName);
-    }
+    destination: (req, file, callback) => prepareUploads(req.user.userId)
+        .then(directory => callback(null, directory), callback),
+    filename: (req, file, callback) => callback(null, randomUUID())
 });
 
 const upload = multer({
@@ -42,8 +32,7 @@ router.post('/', auth, upload.single('file'), (req, res) => {
     res.json({
         fileId: req.file.filename,
         fileName: req.file.originalname,
-        sizeMB: (req.file.size / (1024 * 1024)).toFixed(2),
-        path: req.file.path
+        sizeMB: (req.file.size / (1024 * 1024)).toFixed(2)
     });
 });
 

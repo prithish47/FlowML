@@ -90,6 +90,7 @@ export const NODE_TYPES = {
         description: 'Segment into Training and Validation sets',
         config: {
             test_size: { type: 'number', label: 'Validation Ratio', default: 0.2 },
+            problem_type: { type: 'select', label: 'Task', options: [{ label: 'Auto', value: '' }, { label: 'Classification', value: 'classification' }, { label: 'Regression', value: 'regression' }], default: '' },
             target_column: { type: 'string', label: 'Target Feature', required: true },
             random_state: { type: 'number', label: 'Deterministic Seed', default: 42 }
         },
@@ -102,19 +103,6 @@ export const NODE_TYPES = {
         category: 'model',
         description: 'Standard Linear regression framework',
         config: {},
-        inputs: ['train_data'],
-        outputs: ['model']
-    },
-    xgboost: {
-        id: 'xgboost',
-        label: 'XGBoost Node',
-        category: 'model',
-        description: 'High-performance Gradient Boosting',
-        config: {
-            n_estimators: { type: 'number', label: 'Estimators', default: 100 },
-            learning_rate: { type: 'number', label: 'Learning Rate', default: 0.1 },
-            max_depth: { type: 'number', label: 'Max Depth', default: 6 }
-        },
         inputs: ['train_data'],
         outputs: ['model']
     },
@@ -167,8 +155,8 @@ export const PRO_FEATURES = [
 ];
 
 export const FREE_TIER_LIMITS = {
-    maxDatasetSizeMB: 10,
+    maxDatasetSizeMB: 5,
     maxRows: 50000,
     maxNodesPerWorkflow: 10,
-    executionTimeoutSeconds: 60
+    executionTimeoutSeconds: 30
 };

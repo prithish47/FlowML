@@ -146,7 +146,7 @@
     },
     "accuracy": {
       "id": "accuracy",
-      "label": "Accuracy / R² Score",
+      "label": "Accuracy / R\u00b2 Score",
       "category": "evaluation",
       "color": "#10B981",
       "icon": "bar-chart",
@@ -182,6 +182,17 @@
       "outputs": [
         "comparison_result"
       ]
+    },
+    "min_max_scaler": {
+      "id": "min_max_scaler",
+      "label": "Min-Max Scaler",
+      "inputs": [
+        "dataframe"
+      ],
+      "outputs": [
+        "dataframe"
+      ],
+      "config": {}
     }
   },
   "categories": {

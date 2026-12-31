@@ -1,0 +1,78 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - flowml-mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping: 1}).ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  frontend:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: docker/FlowML.Dockerfile
+      target: frontend
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:${FLOWML_WEB_PORT:-3000}:80"
+    restart: unless-stopped
+
+  backend:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: docker/FlowML.Dockerfile
+      target: backend
+    environment:
+      JWT_SECRET: ${JWT_SECRET:-}
+      MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/flowml}
+      ML_ENGINE_URL: http://engine:5001
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    depends_on:
+      mongo:
+        condition: service_healthy
+      engine:
+        condition: service_started
+    volumes:
+      - flowml-uploads:/app/backend/uploads
+    restart: unless-stopped
+
+  engine:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: docker/FlowML.Dockerfile
+      target: engine
+    volumes:
+      - flowml-uploads:/app/backend/uploads:ro
+      - flowml-models:/app/ml-engine/temp_models
+    restart: unless-stopped
+
+  replay-scheduler:
+    profiles: ["scheduler"]
+    build:
+      context: .
+      dockerfile: ml-engine/replay/Dockerfile
+    init: true
+    restart: unless-stopped
+    network_mode: none
+    read_only: true
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./replay-input:/input:ro
+      - flowml-replay-reports:/reports
+    command: ["/input/config.json", "--state", "/reports/replays.sqlite3", "--watch"]
+
+volumes:
+  flowml-mongo-data:
+  flowml-replay-reports:
+  flowml-uploads:
+  flowml-models:

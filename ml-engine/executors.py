@@ -11,7 +11,9 @@ import numpy as np
 from sklearn.model_selection import train_test_split
 from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor, RandomForestClassifier
-from sklearn.metrics import r2_score, mean_squared_error, mean_absolute_error
+from sklearn.base import is_classifier
+from sklearn.metrics import (accuracy_score, classification_report, confusion_matrix, f1_score,
+                             r2_score, mean_squared_error, mean_absolute_error)
 from sklearn.datasets import load_iris, fetch_california_housing
 
 
@@ -70,6 +72,7 @@ def execute_sample_dataset(inputs, config, uploaded_files=None, run_id=None):
         "dtypes": {col: str(dtype) for col, dtype in df.dtypes.items()},
         "preview": df.head(5).to_dict(orient="records"),
         "problem_type": problem_type,
+        "default_target": "target" if dataset_name == "iris" else "MedHouseVal",
         "dataset_name": dataset_name
     }
 
@@ -84,56 +87,23 @@ def execute_remove_nulls(inputs, config, uploaded_files=None, run_id=None):
 
     df = df.copy()
     strategy = config.get("strategy", "drop_rows")
-    null_count_before = int(df.isnull().sum().sum())
-
-    if strategy == "drop_rows":
-        df = df.dropna()
-    elif strategy == "fill_mean":
-        numeric_cols = df.select_dtypes(include=[np.number]).columns
-        df[numeric_cols] = df[numeric_cols].fillna(df[numeric_cols].mean())
-        non_numeric = df.select_dtypes(exclude=[np.number]).columns
-        df[non_numeric] = df[non_numeric].fillna(df[non_numeric].mode().iloc[0] if len(df[non_numeric].mode()) > 0 else "")
-    elif strategy == "fill_median":
-        numeric_cols = df.select_dtypes(include=[np.number]).columns
-        df[numeric_cols] = df[numeric_cols].fillna(df[numeric_cols].median())
-        non_numeric = df.select_dtypes(exclude=[np.number]).columns
-        df[non_numeric] = df[non_numeric].fillna(df[non_numeric].mode().iloc[0] if len(df[non_numeric].mode()) > 0 else "")
-    elif strategy == "fill_zero":
-        df = df.fillna(0)
-    else:
-        df = df.dropna()
-
-    null_count_after = int(df.isnull().sum().sum())
-
+    if strategy not in {"drop_rows", "fill_mean", "fill_median", "fill_zero"}:
+        raise ValueError("Select a supported missing-data strategy")
     return {
         "dataframe": df,
-        "shape": list(df.shape),
-        "columns": list(df.columns),
-        "nulls_removed": null_count_before - null_count_after,
-        "preview": df.head(5).to_dict(orient="records")
+        "preprocess": [*inputs.get("preprocess", []), strategy],
+        "problem_type": inputs.get("problem_type"),
+        "default_target": inputs.get("default_target"),
     }
 
 
 def execute_min_max_scaler(inputs, config, uploaded_files=None, run_id=None):
-    """Normalize numeric features to [0, 1] range."""
-    from sklearn.preprocessing import MinMaxScaler
-    df = inputs.get("dataframe")
-    if df is None:
-        raise ValueError("No dataframe input received")
-
-    df = df.copy()
-    numeric_cols = df.select_dtypes(include=[np.number]).columns
-    
-    if not numeric_cols.empty:
-        scaler = MinMaxScaler()
-        df[numeric_cols] = scaler.fit_transform(df[numeric_cols])
-
+    """Record scaling for fitting after the split."""
     return {
-        "dataframe": df,
-        "shape": list(df.shape),
-        "columns": list(df.columns),
-        "scaled_columns": list(numeric_cols),
-        "preview": df.head(5).to_dict(orient="records")
+        "dataframe": inputs["dataframe"],
+        "preprocess": [*inputs.get("preprocess", []), "scale"],
+        "problem_type": inputs.get("problem_type"),
+        "default_target": inputs.get("default_target"),
     }
 
 
@@ -143,10 +113,10 @@ def execute_train_test_split(inputs, config, uploaded_files=None, run_id=None):
     if df is None:
         raise ValueError("No dataframe input received")
 
-    target_column = config.get("target_column", "")
-    if not target_column or target_column not in df.columns:
-        # Try to auto-select last column
-        target_column = df.columns[-1]
+    target_column = config.get("target_column") or inputs.get("default_target")
+    if target_column not in df.columns:
+        raise ValueError("Select a valid target column in the Data Splitter.")
+    df = df.dropna(subset=[target_column])
 
     test_size = float(config.get("test_size", 0.2))
     random_state = int(config.get("random_state", 42))
@@ -164,8 +134,28 @@ def execute_train_test_split(inputs, config, uploaded_files=None, run_id=None):
         X_numeric, y, test_size=test_size, random_state=random_state
     )
 
+    from sklearn.preprocessing import MinMaxScaler
+    for operation in inputs.get("preprocess", []):
+        if operation == "drop_rows":
+            X_train, X_test = X_train.dropna(), X_test.dropna()
+            y_train, y_test = y_train.loc[X_train.index], y_test.loc[X_test.index]
+        elif operation == "scale":
+            scaler = MinMaxScaler()
+            X_train = pd.DataFrame(scaler.fit_transform(X_train), index=X_train.index, columns=X_train.columns)
+            X_test = pd.DataFrame(scaler.transform(X_test), index=X_test.index, columns=X_test.columns)
+        else:
+            fill = {"fill_mean": X_train.mean, "fill_median": X_train.median}.get(operation)
+            values = fill() if fill else 0
+            X_train, X_test = X_train.fillna(values), X_test.fillna(values)
+
+    problem_type = config.get("problem_type") or inputs.get("problem_type")
+    if problem_type not in (None, "classification", "regression"):
+        raise ValueError("Select classification or regression.")
+    if X_train.empty or X_test.empty:
+        raise ValueError("Preprocessing left an empty training or test partition.")
+
     return {
-        "train_data": {"X": X_train, "y": y_train},
+        "train_data": {"X": X_train, "y": y_train, "problem_type": problem_type},
         "test_data": {"X": X_test, "y": y_test},
         "target_column": target_column,
         "feature_columns": list(X_numeric.columns),
@@ -190,6 +180,8 @@ def execute_linear_regression(inputs, config, uploaded_files=None, run_id=None):
     if y_train.dtype == object:
         raise ValueError("Linear Regression requires a numeric target column.")
 
+    if train_data.get("problem_type") == "classification":
+        raise ValueError("Use a classifier such as Random Forest for a classification target.")
     model = LinearRegression()
     model.fit(X_train, y_train)
 
@@ -280,7 +272,9 @@ def execute_random_forest(inputs, config, uploaded_files=None, run_id=None):
     # ── Detect problem type: regression vs classification ──
     # If target is object/bool or integer with few unique values → classification
     # If target is float/continuous numeric → regression
-    if y_train.dtype == object or y_train.dtype == bool:
+    if train_data.get("problem_type"):
+        problem_type = train_data["problem_type"]
+    elif y_train.dtype == object or y_train.dtype == bool:
         problem_type = "classification"
     elif pd.api.types.is_integer_dtype(y_train) and y_train.nunique() <= 20:
         problem_type = "classification"
@@ -349,68 +343,43 @@ def execute_random_forest(inputs, config, uploaded_files=None, run_id=None):
 # ─── Evaluation Nodes ────────────────────────────────────────────────────────
 
 def execute_accuracy(inputs, config, uploaded_files=None, run_id=None):
-    """Evaluate model using R² score, RMSE, and MAE."""
-    model = inputs.get("model")
-    test_data = inputs.get("test_data")
-
-    if model is None:
-        raise ValueError("No model input received")
-    if test_data is None:
-        raise ValueError("No test data input received")
-
-    X_test = test_data["X"]
-    y_test = test_data["y"]
-
-    # Make predictions
-    y_pred = model.predict(X_test)
-
-    # Calculate metrics
-    r2 = round(float(r2_score(y_test, y_pred)), 4)
-    rmse = round(float(np.sqrt(mean_squared_error(y_test, y_pred))), 4)
-    mae = round(float(mean_absolute_error(y_test, y_pred)), 4)
-
-    # Chart data
-    y_test_list = y_test.tolist()
-    y_pred_list = [round(float(v), 4) for v in y_pred.tolist()]
-    chart_data = [
-        {"index": i, "actual": round(float(a), 4), "predicted": round(float(p), 4)}
-        for i, (a, p) in enumerate(zip(y_test_list[:50], y_pred_list[:50]))
-    ]
-
-    feature_importance = inputs.get("feature_importance", {})
-    feature_chart = [
-        {"feature": k, "importance": abs(v)}
-        for k, v in feature_importance.items()
-    ]
-
-    model_type = inputs.get("model_type", "unknown")
-
-    return {
-        "metrics": {
-            "r2_score": r2,
-            "rmse": rmse,
-            "mae": mae,
-            "test_samples": len(y_test),
-            "model_type": model_type
-        },
-        "chart_data": {
-            "predictions": chart_data,
-            "feature_importance": feature_chart
-        },
-        "preview": [
-            {"actual": round(float(a), 4), "predicted": round(float(p), 4)}
-            for a, p in zip(y_test_list[:10], y_pred_list[:10])
+    """Evaluate using metrics appropriate to the fitted estimator."""
+    model, test = inputs.get("model"), inputs.get("test_data")
+    if model is None or test is None:
+        raise ValueError("Connect a model and the test partition.")
+    actual = test["y"]
+    predicted = model.predict(test["X"])
+    metrics = {"test_samples": len(actual), "model_type": inputs.get("model_type", "unknown")}
+    if is_classifier(model):
+        labels = list(model.classes_)
+        labels.extend(value for value in actual.unique() if value not in labels)
+        metrics.update(
+            problem_type="classification",
+            accuracy=float(accuracy_score(actual, predicted)),
+            macro_f1=float(f1_score(actual, predicted, labels=labels, average="macro", zero_division=0)),
+            class_labels=[str(value) for value in labels],
+            confusion_matrix=confusion_matrix(actual, predicted, labels=labels).tolist(),
+            per_class=classification_report(actual, predicted, labels=labels, output_dict=True, zero_division=0),
+        )
+    else:
+        metrics.update(
+            problem_type="regression",
+            r2_score=float(r2_score(actual, predicted)) if len(actual) > 1 else None,
+            rmse=float(np.sqrt(mean_squared_error(actual, predicted))),
+            mae=float(mean_absolute_error(actual, predicted)),
+        )
+    chart = {
+        "predictions": [
+            {"index": i, "actual": float(a) if metrics["problem_type"] == "regression" else str(a),
+             "predicted": float(p) if metrics["problem_type"] == "regression" else str(p)}
+            for i, (a, p) in enumerate(zip(actual.iloc[:50], predicted[:50]))
         ],
-        # Store per-model metrics for comparison node aggregation
-        "model_metrics": {
-            model_type: {
-                "r2_score": r2,
-                "rmse": rmse,
-                "mae": mae,
-                "test_samples": len(y_test)
-            }
-        }
+        "feature_importance": [
+            {"feature": key, "importance": abs(value)}
+            for key, value in inputs.get("feature_importance", {}).items()
+        ],
     }
+    return {"metrics": metrics, "chart_data": chart}
 
 
 # ─── Comparison Node ─────────────────────────────────────────────────────────
@@ -419,57 +388,22 @@ def execute_model_comparison(inputs, config, uploaded_files=None, run_id=None):
     """Compare metrics from multiple evaluation nodes and determine best model."""
     problem_type = config.get("problem_type", "regression")
 
-    # Collect model_metrics from all parent eval nodes
-    # The pipeline runner merges inputs from all parents;
-    # if multiple parents have "model_metrics", they get merged as dicts
     model_metrics = inputs.get("model_metrics", {})
-
-    # Also try to collect from top-level metrics (single eval parent fallback)
-    if not model_metrics and "metrics" in inputs:
-        mt = inputs["metrics"].get("model_type", "unknown")
-        model_metrics[mt] = {
-            "r2_score": inputs["metrics"].get("r2_score"),
-            "rmse": inputs["metrics"].get("rmse"),
-            "mae": inputs["metrics"].get("mae"),
-            "test_samples": inputs["metrics"].get("test_samples")
-        }
-
-    if not model_metrics or len(model_metrics) == 0:
-        raise ValueError("No model metrics received for comparison. Connect evaluation nodes.")
-
-    # Determine comparison metric based on problem type
-    if problem_type == "classification":
-        comparison_metric = "r2_score"  # higher is better
-        higher_is_better = True
-    else:
-        comparison_metric = "r2_score"  # higher is better for regression too
-        higher_is_better = True
-
-    # Build ranking
-    rankings = []
-    for model_name, metrics_data in model_metrics.items():
-        score = metrics_data.get(comparison_metric, 0)
-        if score is None:
-            score = 0
-        rankings.append({
-            "model": model_name,
-            "score": round(float(score), 4),
-            "r2_score": round(float(metrics_data.get("r2_score", 0)), 4),
-            "rmse": round(float(metrics_data.get("rmse", 0)), 4),
-            "mae": round(float(metrics_data.get("mae", 0)), 4),
-            "test_samples": metrics_data.get("test_samples", 0)
-        })
-
-    # Sort by score
-    rankings.sort(key=lambda x: x["score"], reverse=higher_is_better)
-
-    best_model = rankings[0]["model"] if rankings else "unknown"
-    best_score = rankings[0]["score"] if rankings else 0
-
-    # Mark best
-    for i, r in enumerate(rankings):
-        r["rank"] = i + 1
-        r["is_best"] = (i == 0)
+    comparison_metric = "macro_f1" if problem_type == "classification" else "r2_score"
+    if not model_metrics or any(
+        metrics.get("problem_type") != problem_type or metrics.get(comparison_metric) is None
+        for metrics in model_metrics.values()
+    ):
+        raise ValueError("Connect evaluated models with matching tasks and a defined comparison metric.")
+    rankings = [
+        {**metrics, "model": metrics["model_type"], "evaluation_node": node_id,
+         "score": metrics[comparison_metric]}
+        for node_id, metrics in model_metrics.items()
+    ]
+    rankings.sort(key=lambda row: row["score"], reverse=True)
+    best_model, best_score = rankings[0]["model"], rankings[0]["score"]
+    for index, row in enumerate(rankings, start=1):
+        row.update(rank=index, is_best=index == 1)
 
     comparison_result = {
         "best_model": best_model,
@@ -504,7 +438,6 @@ EXECUTORS = {
     "min_max_scaler": execute_min_max_scaler,
     "train_test_split": execute_train_test_split,
     "linear_regression": execute_linear_regression,
-    "xgboost": execute_xgboost,
     "random_forest": execute_random_forest,
     "accuracy": execute_accuracy,
     "model_comparison": execute_model_comparison,

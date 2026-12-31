@@ -1,5 +1,18 @@
 # FlowML
 
+## Run the complete app on your laptop
+
+Install Docker and Docker Compose. From the repository root, create a private `.env` containing `JWT_SECRET` set to a long random value. For example, generate a value with `openssl rand -hex 32` or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. The repository ignores `.env`.
+
+```bash
+docker compose --profile app up -d --build
+```
+
+Open [FlowML](http://localhost:3000), [sample replay](http://localhost:3000/replay), or the [CSV workspace](http://localhost:3000/replay/workspace). The stack includes MongoDB and persists account data, uploads, and model artifacts in Docker volumes. Set `MONGODB_URI` in the root `.env` to use Atlas or another MongoDB server. `GEMINI_API_KEY` is optional and only needed for AI features. If port 3000 is occupied, set `FLOWML_WEB_PORT` in the root `.env`.
+
+Stop the app with `docker compose --profile app down`. This keeps the named volumes. On networks that require a custom package registry CA, add `-f compose.yml -f compose.cloud.yml` before the profile and set `FLOWML_CA_BUNDLE` to the trusted PEM bundle when it differs from the Linux default.
+
+
 A visual, no-code platform for building and running machine learning pipelines. Instead of writing code in notebooks, you drag ML operations onto a canvas, connect them, configure them, and hit run.
 
 ## The idea
@@ -120,3 +133,65 @@ FlowML/
 ## License
 
 MIT
+
+## Try the inventory replay
+
+Start the three processes in separate terminals from the repository root after installing the dependencies.
+
+```bash
+cd ml-engine && .venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 5001
+cd backend && FLOWML_DEMO_ONLY=1 npm start
+cd frontend && npm run dev
+```
+
+Open [Inventory replay](http://localhost:3000/replay). Demo mode serves the bundled scenarios without an account, MongoDB or Gemini. In a regular workspace, the same page is available from sign-in. The two samples demonstrate a forecast rule winning and a fixed rule winning on modeled costs.
+
+Run the replay acceptance fixtures with `cd ml-engine && .venv/bin/python -m unittest replay.test_simulator`.
+
+### Use your own weekly data
+
+Open `/replay/workspace` from the sample page. Supply one SKU with consecutive Monday rows, using the columns `week_start,sku,demand_units` or mapping your own headers. The first four weeks are warm-up. The browser sends the CSV to FlowML's Python engine for calculation and saves the completed scenario and its source CSV in IndexedDB. Reopen a saved run to inspect or branch it. A different dataset fingerprint marks a new version. Use the ledger download to export results and Remove to clear a saved record from that browser.
+
+If the quantity represents sales, select the sales proxy and consider the results exploratory. Stockouts can suppress observed sales. For a weekly refresh, add the last completed week and enter current stock and inbound units to generate a draft order. FlowML shows the latest actual versus the forecast computed from the preceding four weeks.
+
+### Schedule a self-hosted weekly refresh
+
+Save a local JSON configuration outside the repository. The job reads a CSV file and records reports in a private SQLite file next to the configuration. Use a separate config file per SKU.
+
+```json
+{
+  "enabled": false,
+  "source_file": "weekly-demand.csv",
+  "stock_as_of": "2025-02-17",
+  "scenario": {
+    "schema_version": 1,
+    "columns": {"week": "week_start", "sku": "sku", "quantity": "demand_units"},
+    "quantity_kind": "demand",
+    "confirm_no_inbound": true,
+    "initial_stock": 3,
+    "baseline_target": 3,
+    "lead_time": 1,
+    "safety_stock": 0,
+    "holding_cost": null,
+    "shortage_cost": null,
+    "current_stock": 3,
+    "current_inbound": 0
+  }
+}
+```
+
+Set the stock date to the current week's Monday, verify stock and inbound units, and set `enabled` to true to opt in. From `ml-engine/`, run `.venv/bin/python -m replay.schedule /path/to/config.json`, or schedule that command daily with cron from the same directory. The job creates at most one completed report per week. It checks for the previous completed week's data and permits up to three attempts. Use the same command with `--latest` to inspect the latest report. Set `enabled` to false to pause the job.
+
+Bind FastAPI to loopback on single-host installs and keep it private on distributed installs. Pipeline uploads and model downloads require an owner account and expire after seven days.
+
+### Workspace MongoDB
+
+The workspace preview can use a persistent loopback MongoDB when the cloud runtime cannot connect to Atlas. From the repository root, start it with `docker compose up -d --wait mongo`. Set `FLOWML_DATABASE_MODE=local` in the ignored `backend/.env`, then restart Express. Existing Atlas connection settings stay in that file. Remove the mode override and restart Express to select the configured URI again.
+
+Check `/api/health` for `database: connected` and `databaseMode: local`. The loopback database uses the Compose volume `flowml-mongo-data`. Workspace accounts and runs live in that volume and are separate from Atlas data. Keep port 27017 bound to loopback.
+
+### Run the scheduled connector with Compose
+
+Put `config.json` and the source CSV in the ignored `replay-input/` folder. Set `source_file` relative to that folder and opt in using `enabled: true`. Start the worker with `docker compose --profile scheduler up -d --build replay-scheduler`. It checks once at startup and once per day in UTC, reloads the config on each check, and has a read-only input mount with no network access.
+
+Use `docker compose --profile scheduler run --rm replay-scheduler /input/config.json --state /reports/replays.sqlite3 --latest` to read the most recent stored report. Reports persist in the `flowml-replay-reports` volume. Set `enabled: false` or stop the scheduler service to pause it.

@@ -3,6 +3,8 @@ import { AuthProvider, useAuth } from './context/AuthContext';
 import Login from './pages/Login';
 import Signup from './pages/Signup';
 import Dashboard from './pages/Dashboard';
+import ReplayPage from './features/replay/ReplayPage';
+import CsvReplayPage from './features/replay/CsvReplayPage';
 import './index.css';
 
 function ProtectedRoute({ children }) {
@@ -35,6 +37,8 @@ function AppRoutes() {
 
   return (
     <Routes>
+      <Route path="/replay/workspace" element={<CsvReplayPage />} />
+      <Route path="/replay" element={<ReplayPage />} />
       <Route path="/login" element={user ? <Navigate to="/" replace /> : <Login />} />
       <Route path="/signup" element={user ? <Navigate to="/" replace /> : <Signup />} />
       <Route

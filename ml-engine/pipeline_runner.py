@@ -4,7 +4,56 @@ Handles DAG validation, topological sorting, and sequential node execution.
 """
 
 import time
+import json
+from pathlib import Path
+from uuid import uuid4
 from collections import deque
+
+
+NODE_TYPES = json.loads(
+    (Path(__file__).resolve().parent.parent / "shared/pipeline_schema.json").read_text()
+)["nodeTypes"]
+
+COMPANION_FIELDS = {
+    "dataframe": ("preprocess", "problem_type", "default_target"),
+    "model": ("model_type", "feature_importance"),
+}
+
+
+def get_node_type(node):
+    return node.get("data", {}).get("nodeType", node.get("type"))
+
+
+def typed_connections(nodes, edges):
+    definitions = {}
+    for node in nodes:
+        kind = get_node_type(node)
+        if kind not in NODE_TYPES:
+            raise ValueError(f"Unsupported node {kind}. Replace it with a supported node.")
+        definitions[node["id"]] = NODE_TYPES[kind]
+    if len(definitions) != len(nodes):
+        raise ValueError("Node IDs must be unique.")
+
+    connections = {node["id"]: {} for node in nodes}
+    for edge in edges:
+        source, target = edge["source"], edge["target"]
+        if source not in definitions or target not in definitions:
+            raise ValueError("A connection references a missing node.")
+        compatible = set(definitions[source]["outputs"]) & set(definitions[target]["inputs"])
+        source_port, target_port = edge.get("sourceHandle"), edge.get("targetHandle")
+        if source_port in (None, "val") and target_port in (None, "val") and len(compatible) == 1:
+            source_port = target_port = next(iter(compatible))
+        if source_port != target_port or source_port not in compatible:
+            raise ValueError(f"Invalid connection from {source} to {target}. Connect matching ports.")
+        parents = connections[target].setdefault(target_port, [])
+        if source in parents or (parents and target_port != "metrics"):
+            raise ValueError(f"Duplicate input to {target} at {target_port}.")
+        parents.append(source)
+    for target, definition in definitions.items():
+        missing = set(definition["inputs"]) - connections[target].keys()
+        if missing:
+            raise ValueError(f"Connect the required inputs for {target}: {', '.join(sorted(missing))}.")
+    return connections
 
 
 def validate_dag(nodes, edges):
@@ -71,7 +120,7 @@ def topological_sort(nodes, edges):
     return order
 
 
-def run_pipeline(nodes, edges, executors, uploaded_files=None, timeout=30):
+def run_pipeline(nodes, edges, executors, uploaded_files=None, timeout=30, owner=None):
     """
     Execute the pipeline:
     1. Validate DAG
@@ -80,29 +129,21 @@ def run_pipeline(nodes, edges, executors, uploaded_files=None, timeout=30):
     4. Track states and collect results
     """
     is_valid, error = validate_dag(nodes, edges)
-    if not is_valid:
+    if is_valid:
+        try:
+            connections = typed_connections(nodes, edges)
+        except ValueError as exc:
+            error = str(exc)
+    if error:
         return {
-            "success": False,
-            "error": error,
-            "node_states": {},
+            "success": False, "error": error, "node_states": {},
             "logs": [{"level": "error", "message": error, "timestamp": time.time()}],
-            "results": {}
+            "results": {},
         }
-
     execution_order = topological_sort(nodes, edges)
+    node_map = {node["id"]: node for node in nodes}
 
-    node_map = {n["id"]: n for n in nodes}
-
-    # Build adjacency for finding parent outputs
-    parent_map = {}
-    for edge in edges:
-        target = edge["target"]
-        source = edge["source"]
-        if target not in parent_map:
-            parent_map[target] = []
-        parent_map[target].append(source)
-
-    run_id = f"run_{int(time.time())}"
+    run_id = uuid4().hex
     node_states = {n["id"]: "idle" for n in nodes}
     node_outputs = {}
     logs = []
@@ -118,7 +159,7 @@ def run_pipeline(nodes, edges, executors, uploaded_files=None, timeout=30):
         "timestamp": time.time()
     })
 
-    for node_id in execution_order:
+    for index, node_id in enumerate(execution_order):
         # ... exists ...
         elapsed = time.time() - start_time
         if elapsed > timeout:
@@ -135,17 +176,16 @@ def run_pipeline(nodes, edges, executors, uploaded_files=None, timeout=30):
         node_type = node.get("data", {}).get("nodeType", node.get("type", "unknown"))
         config = node.get("data", {}).get("config", {})
 
-        # Gather inputs from parent nodes
-        parent_ids = parent_map.get(node_id, [])
         inputs = {}
-        for pid in parent_ids:
-            if pid in node_outputs:
-                for key, value in node_outputs[pid].items():
-                    # Deep-merge dict values (e.g. model_metrics from multiple eval nodes)
-                    if key in inputs and isinstance(inputs[key], dict) and isinstance(value, dict):
-                        inputs[key] = {**inputs[key], **value}
-                    else:
-                        inputs[key] = value
+        for port, parents in connections[node_id].items():
+            if port == "metrics":
+                inputs["model_metrics"] = {parent: node_outputs[parent][port] for parent in parents}
+            else:
+                parent_output = node_outputs[parents[0]]
+                inputs[port] = parent_output[port]
+                for field in COMPANION_FIELDS.get(port, ()):
+                    if field in parent_output:
+                        inputs[field] = parent_output[field]
 
         node_states[node_id] = "running"
         logs.append({
@@ -160,13 +200,14 @@ def run_pipeline(nodes, edges, executors, uploaded_files=None, timeout=30):
                 raise ValueError(f"No executor found for node type: {node_type}")
 
             # Pass run_id to executors so they can save persistent artifacts
-            output = executor_fn(inputs, config, uploaded_files, run_id=run_id)
+            artifact_id = f"{owner}_{run_id}_{index}" if owner else None
+            output = executor_fn(inputs, config, uploaded_files, run_id=artifact_id)
             node_outputs[node_id] = output
             node_states[node_id] = "success"
 
             # Check if this executor produced a downloadable model
             if output.get("model_saved"):
-                model_file_id = run_id
+                model_file_id = artifact_id
 
             # Collect metrics/results from evaluation nodes
             if "metrics" in output:
@@ -212,5 +253,6 @@ def run_pipeline(nodes, edges, executors, uploaded_files=None, timeout=30):
         "results": results,
         "execution_time": total_time,
         "model_download_available": model_file_id is not None,
+        "run_id": run_id,
         "model_file_id": model_file_id
     }

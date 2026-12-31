@@ -1,0 +1,219 @@
+{
+  "$defs": {
+    "CsvColumns": {
+      "additionalProperties": false,
+      "properties": {
+        "week": {
+          "title": "Week",
+          "type": "string"
+        },
+        "sku": {
+          "title": "Sku",
+          "type": "string"
+        },
+        "quantity": {
+          "title": "Quantity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "week",
+        "sku",
+        "quantity"
+      ],
+      "title": "CsvColumns",
+      "type": "object"
+    },
+    "InboundOrder": {
+      "additionalProperties": false,
+      "properties": {
+        "arrival": {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "title": "Arrival",
+          "type": "string"
+        },
+        "units": {
+          "exclusiveMinimum": 0,
+          "maximum": 1000000,
+          "title": "Units",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "arrival",
+        "units"
+      ],
+      "title": "InboundOrder",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "initial_stock": {
+      "default": 3,
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Initial Stock",
+      "type": "integer"
+    },
+    "baseline_target": {
+      "anyOf": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": 3,
+      "title": "Baseline Target"
+    },
+    "safety_stock": {
+      "default": 0,
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Safety Stock",
+      "type": "integer"
+    },
+    "lead_time": {
+      "default": 1,
+      "maximum": 12,
+      "minimum": 1,
+      "title": "Lead Time",
+      "type": "integer"
+    },
+    "holding_cost": {
+      "anyOf": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": 1,
+      "title": "Holding Cost"
+    },
+    "shortage_cost": {
+      "anyOf": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": 5,
+      "title": "Shortage Cost"
+    },
+    "csv": {
+      "maxLength": 250000,
+      "minLength": 1,
+      "title": "Csv",
+      "type": "string"
+    },
+    "columns": {
+      "$ref": "#/$defs/CsvColumns"
+    },
+    "quantity_kind": {
+      "enum": [
+        "demand",
+        "sales"
+      ],
+      "title": "Quantity Kind",
+      "type": "string"
+    },
+    "confirm_no_inbound": {
+      "default": false,
+      "title": "Confirm No Inbound",
+      "type": "boolean"
+    },
+    "initial_inbound": {
+      "items": {
+        "$ref": "#/$defs/InboundOrder"
+      },
+      "maxItems": 100,
+      "title": "Initial Inbound",
+      "type": "array"
+    },
+    "current_stock": {
+      "anyOf": [
+        {
+          "maximum": 10000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Current Stock"
+    },
+    "current_inbound": {
+      "default": 0,
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Current Inbound",
+      "type": "integer"
+    },
+    "parent_run_id": {
+      "anyOf": [
+        {
+          "maxLength": 64,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parent Run Id"
+    },
+    "evaluation_start": {
+      "anyOf": [
+        {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Evaluation Start"
+    },
+    "evaluation_end": {
+      "anyOf": [
+        {
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Evaluation End"
+    }
+  },
+  "required": [
+    "schema_version",
+    "csv",
+    "columns",
+    "quantity_kind"
+  ],
+  "title": "CsvRequest",
+  "type": "object"
+}

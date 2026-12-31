@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Play, Save, FolderOpen, Plus, User, LogOut, Zap, Download, Info, CheckCircle2, CloudFog, CloudOff, Loader2 } from 'lucide-react';
+import { Undo2, Redo2, Play, Save, FolderOpen, Plus, User, LogOut, Zap, Download, Info, CheckCircle2, CloudFog, CloudOff, Loader2 } from 'lucide-react';
 import { usePipeline } from '../context/PipelineContext';
 import { useAuth } from '../context/AuthContext';
 import PipelineManager from './PipelineManager';
@@ -11,7 +11,7 @@ export default function TopBar() {
     const {
         pipelineName, setPipelineName, runPipeline, savePipeline,
         executionState, clearPipeline, downloadModel, modelDownloadAvailable,
-        saveStatus
+        saveStatus, restoreHistory, historyAvailability, isLocked
     } = usePipeline();
 
     const { user, logout } = useAuth();
@@ -109,6 +109,14 @@ export default function TopBar() {
 
             {/* Center Section: Core Toolbar */}
             <div className="flex items-center gap-1.5 bg-[#f1f5f9] p-1.5 rounded-xl border border-black/[0.04] shadow-inner">
+                {[['undo', 'Undo graph edit', Undo2], ['redo', 'Redo graph edit', Redo2]].map(([direction, label, Icon]) => (
+                    <button key={direction} type="button" title={label} aria-label={label}
+                        disabled={!historyAvailability[direction] || executionState === 'running' || isLocked}
+                        onClick={() => restoreHistory(direction)}
+                        className="rounded p-2 text-[#334155] hover:bg-white disabled:opacity-40">
+                        <Icon size={16} aria-hidden="true" />
+                    </button>
+                ))}
                 {[
                     { label: 'New', icon: Plus, action: clearPipeline },
                     { label: 'Open', icon: FolderOpen, action: () => setShowPipelineManager(true) },
@@ -212,6 +220,10 @@ export default function TopBar() {
                                     <h4 className="text-[13px] font-bold text-[#0f172a]">{user?.name}</h4>
                                     <p className="text-[11px] text-[#64748b] font-mono">{user?.email}</p>
                                 </div>
+                                <a href="/replay/workspace" target="_blank" rel="noopener"
+                                    className="block p-3 text-sm font-semibold text-[#245943] hover:bg-[#f3f5ee] rounded-lg">
+                                    Open inventory workspace
+                                </a>
                                 <button
                                     onClick={logout}
                                     className="w-full text-left p-3 text-[12px] font-semibold text-[#dc2626] hover:bg-[#dc2626]/5 rounded-lg transition-all flex items-center gap-3"
