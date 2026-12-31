@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { replayAPI } from '../../utils/api';
 import { PolicySummary, WeekDetail } from './ReplayPage';
+import WeeklyReview from './WeeklyReview';
 import ReplayLedger from './ReplayLedger';
 import ReplayTimeline from './ReplayTimeline';
 import { downloadLedger, downloadScenario, loadRuns, removeRun, saveRun } from './replayStore';
@@ -27,6 +28,7 @@ export default function CsvReplayPage() {
     const [columns, setColumns] = useState(mapping);
     const [period, setPeriod] = useState(defaultPeriod);
     const [csv, setCsv] = useState('');
+    const [forecastCsv, setForecastCsv] = useState('');
     const [kind, setKind] = useState('demand');
     const [inbound, setInbound] = useState('');
     const [confirm, setConfirm] = useState(false);
@@ -49,7 +51,7 @@ export default function CsvReplayPage() {
         field => result.assumptions[field] === prior.assumptions[field]
     );
     const formatInbound = records => (records || []).map(order => [order.arrival, order.units].join(',')).join('\n');
-    const stale = active && (active.request.csv !== csv || active.request.quantity_kind !== kind ||
+    const stale = active && (active.request.csv !== csv || (active.request.forecast_csv || '') !== forecastCsv || active.request.quantity_kind !== kind ||
         active.request.confirm_no_inbound !== confirm || formatInbound(active.request.initial_inbound) !== inbound.trim() || Object.keys(columns).some(key => active.request.columns[key] !== columns[key]) ||
         Object.keys(period).some(key => (active.request[key] || '') !== period[key]) ||
         Object.keys(options).some(key => active.request[key] !== options[key]));
@@ -102,7 +104,7 @@ export default function CsvReplayPage() {
             initialInbound.push({ arrival: parts[0], units: Number(parts[1]) });
         }
         const request = {
-            ...options, schema_version: 1, csv, columns, quantity_kind: kind,
+            ...options, schema_version: 1, csv, forecast_csv: forecastCsv.trim() || null, columns, quantity_kind: kind,
             evaluation_start: period.evaluation_start || null, evaluation_end: period.evaluation_end || null,
             confirm_no_inbound: confirm, initial_inbound: initialInbound, parent_run_id: result?.run_id || null
         };
@@ -129,6 +131,7 @@ export default function CsvReplayPage() {
         setActive(record.result ? record : null);
         setSelected(0);
         setCsv(record.request.csv);
+        setForecastCsv(typeof record.request.forecast_csv === 'string' ? record.request.forecast_csv : '');
         setColumns(record.request.columns);
         setPeriod({ evaluation_start: record.request.evaluation_start || '', evaluation_end: record.request.evaluation_end || '' });
         setKind(record.request.quantity_kind);
@@ -174,6 +177,23 @@ export default function CsvReplayPage() {
                         <label>CSV data
                             <textarea className="replay-input" rows={5} required maxLength={250000}
                                 value={csv} onChange={event => setCsv(event.target.value)} />
+                        </label>
+                        <a className="replay-reset" href="/samples/weekly-forecast.csv" download>Download matching forecast CSV</a>
+                        <label>External forecast CSV (optional)
+                            <input type="file" accept=".csv,text/csv" onChange={async event => {
+                                const file = event.target.files[0];
+                                if (!file) return;
+                                try {
+                                    if (file.size > 150000) throw new Error('Choose a forecast CSV smaller than 150 KB.');
+                                    setForecastCsv(await file.text());
+                                    setMessage('');
+                                } catch (error) { setMessage(error.message || 'Could not read the forecast CSV.'); }
+                            }} />
+                        </label>
+                        <label>Forecast data
+                            <textarea className="replay-input" rows={3} maxLength={150000} value={forecastCsv}
+                                placeholder="sku,issued_on,week_start,forecast_units"
+                                onChange={event => setForecastCsv(event.target.value)} />
                         </label>
                         {Object.entries(columns).map(([key, value]) => <label key={key}>
                             {({ week: 'Week column', sku: 'SKU column', quantity: 'Quantity column' })[key]}
@@ -227,13 +247,27 @@ export default function CsvReplayPage() {
                                 <div className="replay-pair">
                                     {result.baseline && <WeekDetail title="Fixed rule" row={result.baseline.ledger[selected]} />}
                                     <WeekDetail title="Forecast rule" row={result.forecast.ledger[selected]} />
+                                    {result.external_forecast && <WeekDetail title="Imported forecast rule"
+                                        row={result.external_forecast.ledger[selected]} imported />}
+
                                 </div>
                             </div>
-                            {result.draft && <div className="replay-panel">
-                                <h3>Draft reorder for {result.draft.week}</h3>
-                                <p><strong>{result.draft.ordered} units</strong> · Target {result.draft.target}, with {result.draft.on_hand} on hand and {result.draft.inbound} inbound.</p>
-                                <p>Week of {result.draft.previous_week} · Actual {result.draft.previous_actual}, forecast {result.draft.previous_forecast}, difference {result.draft.variance} units. The next forecast includes the latest observation.</p>
+                            {result.external_forecast && <div className="replay-panel">
+                                <PolicySummary title="Imported forecast rule" summary={result.external_forecast.summary} forecast />
+                                <h3 className="replay-inspect">Largest changes in order quantity</h3>
+                                <ul>{result.external_forecast.ledger.map((row, index) => ({
+                                    row, index, reference: (result.baseline || result.forecast).ledger[index].ordered
+                                })).filter(({row, reference}) => row.ordered !== reference)
+                                    .sort((a, b) => Math.abs(b.row.ordered - b.reference) - Math.abs(a.row.ordered - a.reference))
+                                    .slice(0, 5).map(({row, index, reference}) => <li key={row.week}>
+                                        <button className="replay-reset" type="button" onClick={() => setSelected(index)}>
+                                            {row.week} · {reference} → {row.ordered} units
+                                        </button>
+                                    </li>)}</ul>
+                                <p>Compared with {result.baseline ? 'the fixed rule' : 'the four-week mean rule'}. The draft assumes the weekly forecast applies throughout the lead and review window.</p>
                             </div>}
+                            {result.draft && <WeeklyReview key={result.run_id} result={result} stale={stale} />}
+
                         </> : <div className="replay-panel">Use one SKU and consecutive Monday rows. The first four weeks are used for the forecast. Clear the fixed reorder target to run without a baseline.</div>}
                         {user && <div className="replay-panel">
                             <h3>Account history</h3>

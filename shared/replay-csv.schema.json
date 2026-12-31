@@ -123,6 +123,19 @@
       "title": "Csv",
       "type": "string"
     },
+    "forecast_csv": {
+      "anyOf": [
+        {
+          "maxLength": 150000,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Forecast Csv"
+    },
     "columns": {
       "$ref": "#/$defs/CsvColumns"
     },

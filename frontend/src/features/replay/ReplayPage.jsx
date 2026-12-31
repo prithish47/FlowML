@@ -48,13 +48,13 @@ export function PolicySummary({ title, summary, forecast }) {
     );
 }
 
-export function WeekDetail({ title, row }) {
+export function WeekDetail({ title, row, imported = false }) {
     return (
         <article className="replay-week-detail">
             <h4>{title}</h4>
-            {row.forecast !== null && <p>
-                Through {dateLabel(row.forecast_cutoff)} · Four weekly observations ({row.forecast_inputs.map(input => number(input.demand)).join(', ')}) average {number(row.forecast)} units.
-            </p>}
+            {row.forecast !== null && (imported
+                ? <p>Forecast issued {dateLabel(row.forecast_cutoff)} · {number(row.forecast)} units per week.</p>
+                : <p>Through {dateLabel(row.forecast_cutoff)} · Four weekly observations ({row.forecast_inputs.map(input => number(input.demand)).join(', ')}) average {number(row.forecast)} units.</p>)}
             <p>Target {number(row.target)} − position {number(row.position)} → ordered <strong>{number(row.ordered)} units</strong>{row.arrival ? ` for ${dateLabel(row.arrival)}` : ''}.</p>
             <p>Position included {number(row.opening_stock)} opening, {number(row.received)} received and {number(row.outstanding_before_order)} still inbound.</p>
             <p>{number(row.fulfilled)} filled, {number(row.lost)} unfilled and {number(row.closing_stock)} on hand at close.</p>

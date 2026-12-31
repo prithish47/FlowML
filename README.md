@@ -199,3 +199,9 @@ Use `docker compose --profile scheduler run --rm replay-scheduler /input/config.
 ### Compare multiple SKUs
 
 Open `/replay/batch` to load a CSV containing up to 25 SKUs. Use the same inventory settings for all SKUs in the batch. The UI shows how many SKUs have finished and lets you cancel the remaining requests while keeping completed ledgers available for export. Use the single SKU workspace for custom per-SKU settings, cost comparisons and saved account history.
+
+### Compare forecasts from another tool
+
+In the single-SKU CSV workspace, open the starter demand CSV and the matching forecast CSV, or import files from your spreadsheet or forecasting tool. Use `sku,issued_on,week_start,forecast_units` for forecasts. Use ISO calendar dates, with Monday as the first day of the target week. FlowML selects the latest issue date strictly before each evaluation week starts and reports missing coverage. Select a shorter evaluation period if needed.
+
+The imported policy uses the forecast as a weekly rate over the same lead and review window as the rolling policy. Inspect the largest order differences and export all three ledgers. For a draft order, enter current stock and inbound units. If an eligible forecast exists for the next week, you can choose it, override the suggested quantity, record why, and export the draft. Reviews are saved in the current browser. After refreshing the demand CSV, the review compares the prior recorded forecast with observed demand or sales where the SKU and week match. Drafts do not place orders.
