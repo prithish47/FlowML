@@ -1,162 +1,120 @@
 # FlowML
 
-## Run the complete app on your laptop
+**A visual machine learning workspace for building pipelines and replaying inventory decisions.**
 
-Install Docker and Docker Compose. From the repository root, create a private `.env` containing `JWT_SECRET` set to a long random value. For example, generate a value with `openssl rand -hex 32` or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. The repository ignores `.env`.
+Would a different reorder rule have prevented last month's stockouts? Would it have left you with more stock to carry? FlowML lets you replay those decisions week by week, compare the trade-offs, and use what you learned to draft the next order.
+
+[Quick start](#quick-start) · [Inventory workflow](#inventory-workflow) · [Visual pipelines](#visual-pipelines) · [Architecture](#architecture) · [Verification](docs/inventory-verification.md)
+
+## What you can do
+
+| I want to… | Open | What you get |
+| --- | --- | --- |
+| See how an inventory replay works | `/replay` | Two bundled scenarios you can run without an account |
+| Compare policies using my own data | `/replay/workspace` | A weekly timeline, side-by-side results, and downloadable ledgers |
+| Review my next reorder | `/replay/workspace` | A draft that accounts for stock on hand, inbound units, pack sizes, and supplier limits |
+| Compare several SKUs under the same assumptions | `/replay/batch` | Progress and individual ledgers for up to 25 SKUs |
+| Build and save a visual ML workflow | `/` | A signed-in editor with typed connections, run logs, metrics, and model artifacts |
+
+## Inventory workflow
+
+```mermaid
+flowchart LR
+    A[Weekly demand or sales CSV] --> C[Replay inventory decisions]
+    B[Optional external forecast CSV] --> C
+    C --> D[Compare orders, stock and shortages]
+    D --> E[Review the next reorder]
+    D --> F[Save as a visual pipeline]
+    E --> G[Record your decision and refresh next week]
+```
+
+1. **Load weekly data.** Start with the [sample demand CSV](frontend/public/samples/weekly-demand.csv) and its [matching forecast CSV](frontend/public/samples/weekly-forecast.csv), or map your own columns in the workspace. Single-SKU replay needs consecutive Monday rows, including four warm-up weeks. Historical actuals must come from completed weeks in UTC.
+2. **Compare reorder rules.** Run a fixed target, a trailing four-week forecast, and optionally a forecast from a spreadsheet or another ML tool. Each rule starts with the same stock, inbound orders, and lead time, then follows its own simulated inventory.
+3. **Inspect a decision.** Pick a week to see what information was available, how much each rule ordered, when it arrived, and what went unfilled. Compare fill rate, stock carried, and modeled costs when you supply cost inputs. Export the full ledger or reopen a saved scenario to change an assumption.
+4. **Draft the next order.** Enter current stock and inbound quantities. Set pack sizes and supplier minimums or maximums, accept the suggested quantity or record an override, and export your draft. The browser preserves individual review revisions. After a CSV refresh, FlowML compares observed demand or sales with a review forecast recorded before that week.
+
+### Compare a forecast you already have
+
+| CSV | Default headers |
+| --- | --- |
+| Weekly actuals | `week_start,sku,demand_units` |
+| External forecast | `sku,issued_on,week_start,forecast_units` |
+
+Use `YYYY-MM-DD` dates. FlowML selects the latest forecast issued **before** the target Monday. If a selected week lacks an eligible forecast, shorten the evaluation period or supply the missing forecast. The imported value is treated as a weekly rate across the lead and review window.
+
+When using units sold as a demand proxy, remember that stockouts can hide demand. Replay results describe modeled outcomes under your assumptions. Drafts are for review and never place orders.
+
+## Quick start
+
+You need Docker and Docker Compose. Clone the current feature branch, or switch to it in your existing checkout.
+
+```bash
+git clone --branch flowml-complete https://github.com/prithish47/FlowML.git
+cd FlowML
+```
+
+Create a private `.env` at the repository root. Set `JWT_SECRET` to a long random value generated with `openssl rand -hex 32` or `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Keep that file out of Git.
 
 ```bash
 docker compose --profile app up -d --build
 ```
 
-Open [FlowML](http://localhost:3000), [sample replay](http://localhost:3000/replay), or the [CSV workspace](http://localhost:3000/replay/workspace). The stack includes MongoDB and persists account data, uploads, and model artifacts in Docker volumes. Set `MONGODB_URI` in the root `.env` to use Atlas or another MongoDB server. `GEMINI_API_KEY` is optional and only needed for AI features. If port 3000 is occupied, set `FLOWML_WEB_PORT` in the root `.env`.
+Open the [sample replay](http://localhost:3000/replay), [CSV workspace](http://localhost:3000/replay/workspace), or [pipeline editor](http://localhost:3000). If port 3000 is occupied, set `FLOWML_WEB_PORT` in the root `.env` and use the new port.
 
-Stop the app with `docker compose --profile app down`. This keeps the named volumes. On networks that require a custom package registry CA, add `-f compose.yml -f compose.cloud.yml` before the profile and set `FLOWML_CA_BUNDLE` to the trusted PEM bundle when it differs from the Linux default.
+| Setting | When to use it |
+| --- | --- |
+| `JWT_SECRET` | Required for account and pipeline features |
+| `MONGODB_URI` | Optional. Use your Atlas URI or another MongoDB instance. Compose uses the bundled MongoDB service by default. |
+| `GEMINI_API_KEY` | Optional. Enables AI pipeline generation and explanations. |
+| `FLOWML_WEB_PORT` | Optional. Changes the local web port from 3000. |
 
+Account data, uploads, and model artifacts are stored in Docker volumes. Stop the stack with `docker compose --profile app down` to keep those volumes. If your network requires a custom package registry CA, add `-f compose.yml -f compose.cloud.yml` before the profile and set `FLOWML_CA_BUNDLE` to your trusted PEM bundle when it differs from the Linux default.
 
-A visual, no-code platform for building and running machine learning pipelines. Instead of writing code in notebooks, you drag ML operations onto a canvas, connect them, configure them, and hit run.
+<details>
+<summary>Run the services directly for development</summary>
 
-## The idea
-
-Every ML workflow is fundamentally the same graph — data goes in, gets cleaned, gets split, a model trains on it, and you evaluate the results. But we write this as code every single time, managing imports, variable names, execution order, and error handling manually.
-
-FlowML makes that graph *literal*. Each operation is a node on a canvas. You connect nodes with edges to define data flow. The system handles the rest — it figures out the correct execution order, passes data between steps, and gives you results with interactive charts.
-
-The core of this project is the **pipeline execution engine**. It's not a UI wrapper around sklearn. It's a real DAG runtime.
-
-## How the engine works
-
-When you hit "Run", this is what happens:
-
-1. **The frontend sends the graph** (nodes + edges) to the backend, which forwards it to the Python ML engine.
-2. **The engine validates the DAG** — checks for cycles, orphan nodes, and structural issues.
-3. **Topological sort** determines execution order. A model node won't run before the split node that feeds it.
-4. **Nodes execute sequentially** in dependency order. Each node receives the merged outputs of all its parent nodes as input.
-5. **Results flow back** — metrics, charts, feature importance, model artifacts — all rendered in the UI.
-
-The key design choice: **deep-merging parent outputs**. When a node has multiple parents (like a comparison node receiving metrics from two different evaluators), all parent outputs get merged into a single input dict. This is what makes branching pipelines possible without any special-case logic.
-
-## The node system
-
-Every ML operation is an "executor" — a single Python function that takes inputs, config, and returns outputs. The executor registry maps node types to functions:
-
-```python
-EXECUTORS = {
-    "csv_upload": execute_csv_upload,
-    "remove_nulls": execute_remove_nulls,
-    "train_test_split": execute_train_test_split,
-    "linear_regression": execute_linear_regression,
-    "random_forest": execute_random_forest,
-    "accuracy": execute_accuracy,
-    "model_comparison": execute_model_comparison,
-    ...
-}
-```
-
-Adding a new node type is just writing one function and adding one line to this dict. The canvas, the runner, the validation — everything else picks it up automatically.
-
-**Available nodes:**
-
-| Category | Nodes | What they do |
-|----------|-------|-------------|
-| Input | CSV Upload, Sample Dataset | Load data (user files or built-in Iris/Housing) |
-| Preprocessing | Remove Nulls, Min-Max Scaler | Clean and normalize data |
-| Splitting | Train/Test Split | Configurable ratio and random state |
-| Models | Linear Regression, Random Forest, XGBoost | Train with auto-detected problem type |
-| Evaluation | Accuracy/Metrics | R², RMSE, MAE with charts |
-| Comparison | Model Comparison | Rank N models, pick the best |
-
-## Multi-model comparison
-
-You can build branching pipelines that train multiple models in parallel, evaluate each one independently, and then converge into a comparison node:
-
-```
-                    ┌── Linear Regression ── Evaluator ──┐
-Data → Clean → Split                                      → Comparison → Best Model
-                    └── Random Forest ────── Evaluator ──┘
-```
-
-The comparison node aggregates metrics from all branches and ranks the models. This works because of the deep-merge approach — the runner doesn't care how many parents a node has.
-
-## The canvas
-
-The frontend uses React Flow to render the pipeline as an interactive graph. You can:
-
-- Drag nodes from a sidebar palette onto the canvas
-- Connect nodes by dragging between ports
-- Configure each node (target column, test split ratio, hyperparameters) via a side panel
-- See real-time status on each node during execution (idle → running → success/failed)
-- View execution logs in a bottom console panel
-- See a metrics dashboard with charts after the run completes
-
-## Additional features
-
-**AI Pipeline Generation** — Instead of building manually, you can type a natural language prompt like *"predict house prices with random forest"* and the system generates a complete pipeline on the canvas. Under the hood, Gemini returns a structured intent, and the backend deterministically maps it to valid nodes and edges. The AI never decides graph structure directly.
-
-**AI Explainability** — A built-in panel that explains your pipeline step-by-step and lets you ask follow-up questions about what each node does. Useful if you're learning ML by building pipelines rather than reading documentation.
-
-**Metrics Dashboard** — After execution, interactive Recharts visualizations show actual vs predicted scatter plots, feature importance bars, and model comparison leaderboards.
-
-## Tech stack
-
-- **Frontend**: React 19, Vite, React Flow, Tailwind CSS, Framer Motion, Recharts
-- **Backend**: Node.js, Express, MongoDB, JWT auth
-- **ML Engine**: Python, FastAPI, scikit-learn, XGBoost
-- **AI**: Google Gemini (for generation and explainability features)
-
-## Running locally
-
-Three terminals:
+Use Node.js 24 and Python 3.12. Start each block in its own terminal from the repository root.
 
 ```bash
-# Backend (port 5000)
-cd backend && npm install && node server.js
-
-# ML Engine (port 5001)
-cd ml-engine && pip install -r requirements.txt && python main.py
-
-# Frontend (port 3000)
-cd frontend && npm install && npm run dev
+cd ml-engine
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements.txt
+python -m uvicorn main:app --host 127.0.0.1 --port 5001
 ```
-
-Create a `.env` in the backend directory — see `.env.example` for what's needed.
-
-## Project structure
-
-```
-FlowML/
-├── frontend/          # React app — canvas, nodes, config panels, charts
-├── backend/           # Express API — auth, pipeline CRUD, AI endpoints
-├── ml-engine/         # FastAPI — DAG engine, executors, model training
-└── shared/            # Pipeline schema shared across services
-```
-
-## License
-
-MIT
-
-## Try the inventory replay
-
-Start the three processes in separate terminals from the repository root after installing the dependencies.
 
 ```bash
-cd ml-engine && .venv/bin/python -m uvicorn main:app --host 127.0.0.1 --port 5001
-cd backend && FLOWML_DEMO_ONLY=1 npm start
-cd frontend && npm run dev
+cd backend
+npm ci
+npm start
 ```
 
-Open [Inventory replay](http://localhost:3000/replay). Demo mode serves the bundled scenarios without an account, MongoDB or Gemini. In a regular workspace, the same page is available from sign-in. The two samples demonstrate a forecast rule winning and a fixed rule winning on modeled costs.
+```bash
+cd frontend
+npm ci
+npm run dev
+```
 
-Run the replay acceptance fixtures with `cd ml-engine && .venv/bin/python -m unittest replay.test_simulator`.
+For account features, copy [`backend/.env.example`](backend/.env.example) to `backend/.env` and configure a JWT secret and MongoDB URI. For guest sample replay only, start Express with `FLOWML_DEMO_ONLY=1 npm start`. Keep the engine private. Pipeline uploads and model downloads require an owner account and expire after seven days.
 
-### Use your own weekly data
+If the workspace cannot reach Atlas, start loopback MongoDB with `docker compose up -d --wait mongo`, set `FLOWML_DATABASE_MODE=local` in `backend/.env`, and restart Express. Remove that override to use the configured URI again. Check `/api/health` for the database status.
 
-Open `/replay/workspace` from the sample page. Supply one SKU with consecutive Monday rows, using the columns `week_start,sku,demand_units` or mapping your own headers. The first four weeks are warm-up. The browser sends the CSV to FlowML's Python engine for calculation and saves the completed scenario and its source CSV in IndexedDB. Reopen a saved run to inspect or branch it. A different dataset fingerprint marks a new version. Use the ledger download to export results and Remove to clear a saved record from that browser.
+</details>
 
-If the quantity represents sales, select the sales proxy and consider the results exploratory. Stockouts can suppress observed sales. For a weekly refresh, add the last completed week and enter current stock and inbound units to generate a draft order. FlowML shows the latest actual versus the forecast computed from the preceding four weeks.
+## Visual pipelines
 
-### Schedule a self-hosted weekly refresh
+The editor lets you connect dataset, preparation, training, and evaluation nodes. For example, branch a train/test split into Linear Regression and Random Forest models, evaluate each, then compare the results. The engine validates dependencies and ports, fits learned preprocessing on training data, and returns metrics appropriate to the task. Classification includes macro F1 and a confusion matrix. Regression includes MAE, RMSE, and R².
 
-Save a local JSON configuration outside the repository. The job reads a CSV file and records reports in a private SQLite file next to the configuration. Use a separate config file per SKU.
+To bring inventory into the same workflow, connect a raw weekly CSV directly to **Inventory Replay** or choose **Create visual pipeline** from a completed CSV scenario. The editor runs the same evaluator and exposes the policy results and ledger in **Evaluation**. Undo and redo help with editing, and the node library supports keyboard-based creation.
+
+## Scheduled refreshes
+
+The optional self-hosted scheduler reads a local CSV and saves a draft report in SQLite. It checks for the prior completed week and a current stock snapshot, bounds retries, and keeps one completed report per week. It can run without a browser tab; interactive batch replay stays in the browser.
+
+<details>
+<summary>Configure the read-only CSV connector</summary>
+
+Create `replay-input/config.json` and put your weekly source CSV alongside it. The directory is ignored by Git.
 
 ```json
 {
@@ -180,36 +138,36 @@ Save a local JSON configuration outside the repository. The job reads a CSV file
 }
 ```
 
-Set the stock date to the current week's Monday, verify stock and inbound units, and set `enabled` to true to opt in. From `ml-engine/`, run `.venv/bin/python -m replay.schedule /path/to/config.json`, or schedule that command daily with cron from the same directory. The job creates at most one completed report per week. It checks for the previous completed week's data and permits up to three attempts. Use the same command with `--latest` to inspect the latest report. Set `enabled` to false to pause the job.
+Replace the example stock date with the current UTC week's Monday, verify stock and inbound quantities, and set `enabled` to true.
 
-Bind FastAPI to loopback on single-host installs and keep it private on distributed installs. Pipeline uploads and model downloads require an owner account and expire after seven days.
+```bash
+docker compose --profile scheduler up -d --build replay-scheduler
+docker compose --profile scheduler run --rm replay-scheduler /input/config.json --state /reports/replays.sqlite3 --latest
+```
 
-### Workspace MongoDB
+The worker checks at startup and daily in UTC, mounts input read-only, and stores reports in a named volume. Set `enabled` to false or stop the service to pause it. For a direct install, run `python -m replay.schedule /path/to/config.json` from `ml-engine/` with your Python environment active; add `--latest` to read the last report.
 
-The workspace preview can use a persistent loopback MongoDB when the cloud runtime cannot connect to Atlas. From the repository root, start it with `docker compose up -d --wait mongo`. Set `FLOWML_DATABASE_MODE=local` in the ignored `backend/.env`, then restart Express. Existing Atlas connection settings stay in that file. Remove the mode override and restart Express to select the configured URI again.
+</details>
 
-Check `/api/health` for `database: connected` and `databaseMode: local`. The loopback database uses the Compose volume `flowml-mongo-data`. Workspace accounts and runs live in that volume and are separate from Atlas data. Keep port 27017 bound to loopback.
+## Architecture
 
-### Run the scheduled connector with Compose
+```mermaid
+flowchart LR
+    UI[React and React Flow] --> API[Express API]
+    API --> DB[(MongoDB)]
+    API --> Engine[FastAPI and Python]
+    Engine --> DAG[Typed pipeline runner]
+    Engine --> Replay[Inventory evaluator]
+    DAG --> Replay
+    UI --> Browser[(Browser review history)]
+```
 
-Put `config.json` and the source CSV in the ignored `replay-input/` folder. Set `source_file` relative to that folder and opt in using `enabled: true`. Start the worker with `docker compose --profile scheduler up -d --build replay-scheduler`. It checks once at startup and once per day in UTC, reloads the config on each check, and has a read-only input mount with no network access.
+| Directory | Responsibility |
+| --- | --- |
+| [`frontend/`](frontend/) | React editor, inventory workspace, charts, and browser history |
+| [`backend/`](backend/) | Authentication, owner-scoped workflows, uploads, and saved runs |
+| [`ml-engine/`](ml-engine/) | Graph validation and execution, scikit-learn, replay, and scheduling |
+| [`shared/`](shared/) | Node definitions, request schemas, and replay fixtures |
+| [`docs/`](docs/) | Verification commands, results, and implementation limits |
 
-Use `docker compose --profile scheduler run --rm replay-scheduler /input/config.json --state /reports/replays.sqlite3 --latest` to read the most recent stored report. Reports persist in the `flowml-replay-reports` volume. Set `enabled: false` or stop the scheduler service to pause it.
-
-### Compare multiple SKUs
-
-Open `/replay/batch` to load a CSV containing up to 25 SKUs. Use the same inventory settings for all SKUs in the batch. The UI shows how many SKUs have finished and lets you cancel the remaining requests while keeping completed ledgers available for export. Use the single SKU workspace for custom per-SKU settings, cost comparisons and saved account history.
-
-### Compare forecasts from another tool
-
-In the single-SKU CSV workspace, open the starter demand CSV and the matching forecast CSV, or import files from your spreadsheet or forecasting tool. Use `sku,issued_on,week_start,forecast_units` for forecasts. Use ISO calendar dates, with Monday as the first day of the target week. FlowML selects the latest issue date strictly before each evaluation week starts and reports missing coverage. Select a shorter evaluation period if needed.
-
-The imported policy uses the forecast as a weekly rate over the same lead and review window as the rolling policy. Inspect the largest order differences and export all three ledgers. For a draft order, enter current stock and inbound units. If an eligible forecast exists for the next week, you can choose it, override the suggested quantity, record why, and export the draft. Reviews are saved in the current browser. After refreshing the demand CSV, the review compares the prior recorded forecast with observed demand or sales where the SKU and week match. Drafts do not place orders.
-
-### Inventory workflows and supplier limits
-
-The **Inventory Replay** node connects to a raw weekly CSV in the visual editor. It uses the same engine as the inventory workspace. From a completed CSV scenario, sign in and choose **Create visual pipeline** to save a ready-to-run graph. The editor's **Evaluation** tab shows the order-policy summaries and lets you download the ledger.
-
-In weekly review, enter the units per pack and any supplier minimum or maximum. The draft rounds up to complete packs, then respects the maximum in complete packs. It flags a capped recommendation that leaves part of the target uncovered. Overrides must be zero or a whole-pack quantity within those limits. Saves create individual browser-local revisions. Forecast scoring uses only a revision recorded before the observed week began, and a historical draft is labeled retrospective.
-
-See [inventory verification](docs/inventory-verification.md) for test commands, results, and deployment limits.
+The core workflow runs self-hosted without paid APIs. The [verification notes](docs/inventory-verification.md) record the backend, frontend, ML engine, and Chromium checks, along with what remains unverified. See the [improvement plan](Improvement_plan.md) for the project roadmap.
