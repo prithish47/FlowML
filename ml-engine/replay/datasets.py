@@ -1,6 +1,8 @@
 """Parse the bounded, mapped weekly CSV accepted by inventory replay."""
 import csv
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from io import StringIO
 
 
@@ -70,12 +72,13 @@ def parse_external_forecasts(content, sku):
         try:
             issued = date.fromisoformat(row["issued_on"].strip())
             week = date.fromisoformat(row["week_start"].strip())
-            quantity = float(row["forecast_units"])
+            quantity = Decimal(row["forecast_units"].strip())
             if (issued.isoformat() != row["issued_on"].strip() or week.isoformat() != row["week_start"].strip()
-                    or not 0 <= quantity <= 1000000 or week.weekday() != 0):
+                    or not quantity.is_finite() or not 0 <= quantity <= 1000000
+                    or quantity.as_tuple().exponent < -6 or week.weekday() != 0):
                 raise ValueError
-        except ValueError:
-            raise DatasetError("Use YYYY-MM-DD dates, a Monday target and a nonnegative forecast up to 1,000,000.",
+        except (ValueError, InvalidOperation):
+            raise DatasetError("Use YYYY-MM-DD dates, a Monday target and a forecast between 0 and 1,000,000 with at most six decimal places.",
                                "forecast_csv", line) from None
         if issued >= week:
             continue
@@ -83,5 +86,5 @@ def parse_external_forecasts(content, sku):
             raise DatasetError("Duplicate forecast for the same SKU, target and issue date.", "forecast_csv", line)
         seen.add((week, issued))
         if week not in forecasts or issued > forecasts[week]["issued"]:
-            forecasts[week] = {"issued": issued, "units": quantity}
+            forecasts[week] = {"issued": issued, "units": Fraction(quantity)}
     return forecasts

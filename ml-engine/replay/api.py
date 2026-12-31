@@ -1,4 +1,5 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
+from math import ceil
 from hashlib import sha256
 import csv
 from io import StringIO
@@ -120,6 +121,10 @@ def run_csv(request: CsvRequest):
             raise DatasetError("Enter inbound orders or confirm zero historical inbound.", "initial_inbound")
         if request.initial_inbound and request.confirm_no_inbound:
             raise DatasetError("Uncheck zero historical inbound when orders are listed.", "initial_inbound")
+        today = datetime.now(timezone.utc).date()
+        current_week = today - timedelta(days=today.weekday())
+        if weeks[-1] >= current_week:
+            raise DatasetError(f"Actuals must be from completed UTC weeks before {current_week}.")
         dates = [week.isoformat() for week in weeks]
         if request.evaluation_start and request.evaluation_start not in dates[4:]:
             raise DatasetError("Start on a CSV week with four preceding weeks.", "evaluation_start")
@@ -160,12 +165,12 @@ def run_csv(request: CsvRequest):
     if request.current_stock is not None:
         result["draft"] = draft_order(weeks, demand, assumptions)
         next_week = result["draft"]["week"]
+        result["draft"]["review_mode"] = "current" if next_week == current_week else "retrospective"
         if external and next_week in external:
-            from math import ceil
             forecast = external[next_week]["units"]
             target = ceil(forecast * (request.lead_time + 1)) + request.safety_stock
             result["external_draft"] = {
-                "forecast": forecast, "issued": external[next_week]["issued"], "target": target,
+                "forecast": float(forecast), "issued": external[next_week]["issued"], "target": target,
                 "ordered": max(0, target - request.current_stock - request.current_inbound),
             }
     return result

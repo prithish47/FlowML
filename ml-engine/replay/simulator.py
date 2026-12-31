@@ -54,7 +54,7 @@ def simulate(weeks, demand, assumptions, use_forecast, external=None):
         arrival = None
         if ordered:
             arrival = week + timedelta(weeks=lead_time)
-            inbound[arrival] = ordered
+            inbound[arrival] = inbound.get(arrival, 0) + ordered
 
         observed = demand[index]
         fulfilled = min(on_hand, observed)

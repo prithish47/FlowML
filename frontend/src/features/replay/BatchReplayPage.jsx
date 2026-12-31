@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { replayAPI } from '../../utils/api';
 import { downloadLedger } from './replayStore';
+import { runBatchPool } from './batchPool';
 import './replay.css';
 
 const inputs = [
@@ -26,6 +27,7 @@ export default function BatchReplayPage() {
 
     async function run(event) {
         event.preventDefault();
+        if (controller.current) return;
         const request = new AbortController();
         controller.current = request;
         setBusy(true);
@@ -35,21 +37,16 @@ export default function BatchReplayPage() {
         try {
             const { data } = await replayAPI.batchSource({csv, columns}, request.signal);
             setTotal(data.items.length);
-            for (const item of data.items) {
-                if (request.signal.aborted) break;
-                setStatus('Replaying ' + item.sku);
-                try {
-                    const response = await replayAPI.csv({
-                        ...settings, schema_version: 1, csv: item.csv, columns,
-                        quantity_kind: quantityKind, confirm_no_inbound: zeroInbound,
-                        holding_cost: null, shortage_cost: null
-                    }, request.signal);
-                    if (!request.signal.aborted) setRows(previous => [...previous, {sku: item.sku, result: response.data}]);
-                } catch (error) {
-                    if (request.signal.aborted) break;
-                    setRows(previous => [...previous, {sku: item.sku, error: error.response?.data?.error || 'Replay failed.'}]);
-                }
-            }
+            setStatus('Replaying up to four SKUs at a time…');
+            await runBatchPool(data.items, {
+                signal: request.signal,
+                execute: async (item, signal) => (await replayAPI.csv({
+                    ...settings, schema_version: 1, csv: item.csv, columns,
+                    quantity_kind: quantityKind, confirm_no_inbound: zeroInbound,
+                    holding_cost: null, shortage_cost: null
+                }, signal)).data,
+                onComplete: row => setRows(previous => [...previous, row].sort((a, b) => a.index - b.index))
+            });
             setStatus(request.signal.aborted ? 'Batch cancelled. Completed results are still available.' : 'Batch complete.');
         } catch (error) {
             setStatus(request.signal.aborted ? 'Batch cancelled.' : error.response?.data?.error || 'Could not prepare the batch.');

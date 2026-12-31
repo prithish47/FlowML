@@ -33,7 +33,7 @@ export const saveRun = record => transact('readwrite', store => store.put(record
 export const removeRun = id => transact('readwrite', store => store.delete(id));
 
 export const loadReviews = () => transact('readonly', store => store.getAll(), 'reviews');
-export const saveReview = record => transact('readwrite', store => store.put(record), 'reviews');
+export const saveReview = record => transact('readwrite', store => store.add(record), 'reviews');
 export const removeReview = id => transact('readwrite', store => store.delete(id), 'reviews');
 
 export function downloadReview(record) {
