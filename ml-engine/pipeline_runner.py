@@ -15,7 +15,7 @@ NODE_TYPES = json.loads(
 )["nodeTypes"]
 
 COMPANION_FIELDS = {
-    "dataframe": ("preprocess", "problem_type", "default_target"),
+    "dataframe": ("preprocess", "problem_type", "default_target", "raw_csv"),
     "model": ("model_type", "feature_importance"),
 }
 
@@ -210,6 +210,8 @@ def run_pipeline(nodes, edges, executors, uploaded_files=None, timeout=30, owner
                 model_file_id = artifact_id
 
             # Collect metrics/results from evaluation nodes
+            if "inventory_result" in output:
+                results[f"{node_id}_inventory"] = output["inventory_result"]
             if "metrics" in output:
                 results[node_id] = output["metrics"]
             if "chart_data" in output:

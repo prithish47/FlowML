@@ -2,10 +2,14 @@ import { useState, useCallback, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Terminal, BarChart2, Database, ChevronDown, ChevronUp, Box, Download, Clock, HardDrive } from 'lucide-react';
 import { usePipeline } from '../context/PipelineContext';
+import { PolicySummary } from '../features/replay/ReplayPage';
+import { downloadLedger } from '../features/replay/replayStore';
 import MetricsDashboard from './MetricsDashboard';
 
 export default function ExecutionPanel() {
     const { logs, results, executionState, downloadModel, modelDownloadAvailable } = usePipeline();
+    const inventoryResults = Object.entries(results || {}).filter(([key]) => key.endsWith('_inventory'));
+    const modelResults = Object.fromEntries(Object.entries(results || {}).filter(([key]) => !key.endsWith('_inventory')));
     const [activeTab, setActiveTab] = useState('logs');
     const [isMinimized, setIsMinimized] = useState(false);
     const [panelHeight, setPanelHeight] = useState(450);
@@ -155,7 +159,16 @@ export default function ExecutionPanel() {
 
                         {activeTab === 'metrics' && (
                             <div className="p-8 h-full">
-                                {results ? <MetricsDashboard results={results} /> : (
+                                {inventoryResults.map(([key, replay]) => <section className="replay-panel mb-4" key={key}>
+                                    <h3>{replay.sample_label} · Inventory Replay</h3>
+                                    <div className="replay-pair">
+                                        {replay.baseline && <PolicySummary title="Fixed rule" summary={replay.baseline.summary} />}
+                                        <PolicySummary title="Rolling forecast" summary={replay.forecast.summary} forecast />
+                                        {replay.external_forecast && <PolicySummary title="Imported forecast" summary={replay.external_forecast.summary} forecast />}
+                                    </div>
+                                    <button type="button" className="replay-reset" onClick={() => downloadLedger(replay)}>Download inventory ledger</button>
+                                </section>)}
+                                {Object.keys(modelResults).length > 0 ? <MetricsDashboard results={modelResults} /> : inventoryResults.length === 0 && (
                                     <div className="h-full py-20 flex flex-col items-center justify-center text-[#94a3b8] uppercase tracking-widest text-[11px] font-sans font-bold">
                                         <BarChart2 size={40} className="mb-4" strokeWidth={1} />
                                         Awaiting pipeline execution...

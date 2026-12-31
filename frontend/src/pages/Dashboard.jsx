@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ReactFlowProvider } from '@xyflow/react';
 import { PipelineProvider, usePipeline } from '../context/PipelineContext';
 import TopBar from '../components/TopBar';
@@ -9,7 +10,15 @@ import ExecutionPanel from '../components/ExecutionPanel';
 import Onboarding from '../components/Onboarding';
 
 function DashboardContent() {
-    const { nodes, hasDismissedOnboarding } = usePipeline();
+    const { nodes, hasDismissedOnboarding, loadPipeline, setHasDismissedOnboarding } = usePipeline();
+    const [params] = useSearchParams();
+    const pipeline = params.get('pipeline');
+    const [loadError, setLoadError] = useState('');
+    useEffect(() => {
+        if (!pipeline) return;
+        loadPipeline(pipeline).then(() => setHasDismissedOnboarding(true))
+            .catch(() => setLoadError('Could not open this pipeline.'));
+    }, [pipeline, loadPipeline, setHasDismissedOnboarding]);
     const [leftWidth, setLeftWidth] = useState(280);
     const [rightWidth, setRightWidth] = useState(340);
     const [isResizingLeft, setIsResizingLeft] = useState(false);
@@ -61,6 +70,7 @@ function DashboardContent() {
     return (
         <div className="h-screen w-screen flex flex-col bg-[#f8fafc] text-[#0f172a] overflow-hidden font-sans relative">
             <TopBar />
+            {loadError && <div role="alert" className="bg-red-50 p-2">{loadError}</div>}
 
             <div className="flex-1 flex overflow-hidden relative">
                 {/* Sidebar Library */}

@@ -6,6 +6,7 @@ MVP set: csv_upload, remove_nulls, train_test_split, linear_regression, accuracy
 
 import os
 import io
+from pathlib import Path
 import pandas as pd
 import numpy as np
 from sklearn.model_selection import train_test_split
@@ -31,8 +32,10 @@ def execute_csv_upload(inputs, config, uploaded_files=None, run_id=None):
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"Uploaded file not found: {file_path}")
         df = pd.read_csv(file_path)
+        raw_csv = Path(file_path).read_text(encoding="utf-8-sig") if os.path.getsize(file_path) <= 250000 else None
     elif "csv_content" in config:
-        df = pd.read_csv(io.StringIO(config["csv_content"]))
+        raw_csv = config["csv_content"]
+        df = pd.read_csv(io.StringIO(raw_csv))
     else:
         raise ValueError(f"No file uploaded or CSV content provided. please upload a dataset first. node_id='{run_id}'")
 
@@ -43,6 +46,7 @@ def execute_csv_upload(inputs, config, uploaded_files=None, run_id=None):
 
     return {
         "dataframe": df,
+        "raw_csv": raw_csv,
         "shape": list(df.shape),
         "columns": list(df.columns),
         "dtypes": {col: str(dtype) for col, dtype in df.dtypes.items()},
@@ -431,7 +435,47 @@ def execute_model_comparison(inputs, config, uploaded_files=None, run_id=None):
 
 # ─── Executor Registry ───────────────────────────────────────────────────────
 
+def execute_inventory_replay(inputs, config, uploaded_files=None, run_id=None):
+    """Execute the same point-in-time replay exposed by the inventory workspace."""
+    from fastapi import HTTPException
+    from replay.api import CsvRequest, run_csv
+
+    if inputs.get("preprocess"):
+        raise ValueError("Connect raw weekly data directly to Inventory Replay.")
+    dataframe = inputs["dataframe"]
+    if len(dataframe) > 260:
+        raise ValueError("Inventory Replay accepts up to 260 weeks.")
+    request = CsvRequest(
+        schema_version=1,
+        csv=inputs.get("raw_csv") or dataframe.to_csv(index=False),
+        columns={
+            "week": config.get("week_column") or "week_start",
+            "sku": config.get("sku_column") or "sku",
+            "quantity": config.get("quantity_column") or "demand_units",
+        },
+        quantity_kind=config.get("quantity_kind") or "demand",
+        confirm_no_inbound=config.get("confirm_no_inbound", True),
+        initial_inbound=config.get("initial_inbound", []),
+        forecast_csv=config.get("forecast_csv"),
+        evaluation_start=config.get("evaluation_start"),
+        evaluation_end=config.get("evaluation_end"),
+        holding_cost=config.get("holding_cost"),
+        shortage_cost=config.get("shortage_cost"),
+        initial_stock=config.get("initial_stock", 3),
+        baseline_target=config.get("baseline_target", 3),
+        lead_time=config.get("lead_time", 1),
+        safety_stock=config.get("safety_stock", 0),
+    )
+    try:
+        result = run_csv(request)
+    except HTTPException as error:
+        raise ValueError(error.detail[0]["msg"]) from error
+    from fastapi.encoders import jsonable_encoder
+    return {"inventory_result": jsonable_encoder(result)}
+
+
 EXECUTORS = {
+    "inventory_replay": execute_inventory_replay,
     "csv_upload": execute_csv_upload,
     "sample_dataset": execute_sample_dataset,
     "remove_nulls": execute_remove_nulls,

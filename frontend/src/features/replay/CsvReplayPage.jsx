@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { replayAPI } from '../../utils/api';
+import { pipelineAPI, replayAPI, uploadAPI } from '../../utils/api';
 import { PolicySummary, WeekDetail } from './ReplayPage';
 import WeeklyReview from './WeeklyReview';
 import ReplayLedger from './ReplayLedger';
@@ -23,6 +23,8 @@ const defaultPeriod = { evaluation_start: '', evaluation_end: '' };
 
 export default function CsvReplayPage() {
     const { user } = useAuth();
+    const [pipelineBusy, setPipelineBusy] = useState(false);
+    const [createdPipeline, setCreatedPipeline] = useState(null);
     const [accountRuns, setAccountRuns] = useState([]);
     const [options, setOptions] = useState(defaults);
     const [columns, setColumns] = useState(mapping);
@@ -51,8 +53,12 @@ export default function CsvReplayPage() {
         field => result.assumptions[field] === prior.assumptions[field]
     );
     const formatInbound = records => (records || []).map(order => [order.arrival, order.units].join(',')).join('\n');
-    const stale = active && (active.request.csv !== csv || (active.request.forecast_csv || '') !== forecastCsv || active.request.quantity_kind !== kind ||
-        active.request.confirm_no_inbound !== confirm || formatInbound(active.request.initial_inbound) !== inbound.trim() || Object.keys(columns).some(key => active.request.columns[key] !== columns[key]) ||
+    const normalizedInbound = inbound.trim().split(/\r?\n/).filter(Boolean).map(row => {
+        const parts = row.split(',').map(part => part.trim());
+        return parts.length === 2 && /^\d+$/.test(parts[1]) ? [parts[0], Number(parts[1])].join(',') : row;
+    }).join('\n');
+    const stale = active && (active.request.csv !== csv || (active.request.forecast_csv || '') !== forecastCsv.trim() || active.request.quantity_kind !== kind ||
+        active.request.confirm_no_inbound !== confirm || formatInbound(active.request.initial_inbound) !== normalizedInbound || Object.keys(columns).some(key => active.request.columns[key] !== columns[key]) ||
         Object.keys(period).some(key => (active.request[key] || '') !== period[key]) ||
         Object.keys(options).some(key => active.request[key] !== options[key]));
 
@@ -160,6 +166,41 @@ export default function CsvReplayPage() {
         }
     }
 
+    async function createPipeline() {
+        if (!active || stale || pipelineBusy) return;
+        setPipelineBusy(true);
+        setMessage('');
+        setCreatedPipeline(null);
+        const { csv: source, columns: mapping, schema_version, parent_run_id,
+            current_stock, current_inbound, ...scenario } = active.request;
+        try {
+            const upload = await uploadAPI.uploadCSV(new File([source], 'weekly-inventory.csv', { type: 'text/csv' }));
+            const response = await pipelineAPI.create({
+                name: `Inventory replay · ${result.sample_label}`,
+                nodes: [
+                    { id: 'weekly-data', type: 'custom', position: { x: 80, y: 120 }, data: {
+                        nodeType: 'csv_upload', label: 'Weekly inventory CSV', category: 'input',
+                        inputs: [], outputs: ['dataframe'], config: { fileId: upload.data.fileId }
+                    } },
+                    { id: 'inventory', type: 'custom', position: { x: 370, y: 120 }, data: {
+                        nodeType: 'inventory_replay', label: 'Inventory Replay', category: 'eval',
+                        inputs: ['dataframe'], outputs: ['inventory_result'], config: {
+                            ...scenario, week_column: mapping.week, sku_column: mapping.sku,
+                            quantity_column: mapping.quantity
+                        }
+                    } }
+                ],
+                edges: [{ id: 'weekly-inventory', source: 'weekly-data', target: 'inventory',
+                    sourceHandle: 'dataframe', targetHandle: 'dataframe' }]
+            });
+            setCreatedPipeline(response.data.pipeline._id);
+        } catch (error) {
+            setMessage(error.response?.data?.error || 'Could not create the inventory pipeline.');
+        } finally {
+            setPipelineBusy(false);
+        }
+    }
+
     return (
         <div className="replay-shell">
             <header className="replay-header"><strong>FlowML</strong><Link to="/replay/batch">Batch replay</Link><Link to="/replay">Sample replay</Link></header>
@@ -231,6 +272,9 @@ export default function CsvReplayPage() {
                                 {result.evaluation_period && <p>{result.evaluation_period.start} to {result.evaluation_period.end}</p>}
                                 {result.warnings.map(warning => <p key={warning}>{warning}</p>)}
                                 <button type="button" className="replay-reset" onClick={() => downloadLedger(result)}>Download ledger CSV</button>
+                                {user && <button type="button" className="replay-reset" disabled={stale || pipelineBusy}
+                                    onClick={createPipeline}>{pipelineBusy ? 'Creating pipeline…' : 'Create visual pipeline'}</button>}
+                                {createdPipeline && <Link className="replay-reset" to={`/?pipeline=${createdPipeline}`}>Open inventory pipeline</Link>}
                                 <button type="button" className="replay-reset" onClick={() => downloadScenario(active.request)}>Export scenario with source CSV</button>
                             </div>
                             <div className="replay-pair">

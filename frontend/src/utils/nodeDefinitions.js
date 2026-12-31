@@ -24,7 +24,10 @@ export const CATEGORIES = {
     }
 };
 
+import pipelineSchema from '../../../shared/pipeline_schema.json';
+
 export const NODE_TYPES = {
+    inventory_replay: pipelineSchema.nodeTypes.inventory_replay,
     csv_upload: {
         id: 'csv_upload',
         label: 'CSV Dataset',

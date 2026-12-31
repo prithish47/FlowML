@@ -193,6 +193,71 @@
         "dataframe"
       ],
       "config": {}
+    },
+    "inventory_replay": {
+      "id": "inventory_replay",
+      "label": "Inventory Replay",
+      "category": "eval",
+      "icon": "Package",
+      "description": "Compare reorder rules for a raw weekly demand CSV",
+      "config": {
+        "week_column": {
+          "type": "string",
+          "label": "Monday date column",
+          "default": "week_start"
+        },
+        "sku_column": {
+          "type": "string",
+          "label": "SKU column",
+          "default": "sku"
+        },
+        "quantity_column": {
+          "type": "string",
+          "label": "Quantity column",
+          "default": "demand_units"
+        },
+        "initial_stock": {
+          "type": "number",
+          "label": "Starting stock",
+          "default": 3
+        },
+        "baseline_target": {
+          "type": "number",
+          "label": "Fixed reorder target",
+          "default": 3
+        },
+        "lead_time": {
+          "type": "number",
+          "label": "Lead time (weeks)",
+          "default": 1
+        },
+        "safety_stock": {
+          "type": "number",
+          "label": "Safety stock",
+          "default": 0
+        },
+        "quantity_kind": {
+          "type": "select",
+          "label": "Quantity represents",
+          "default": "demand",
+          "options": [
+            {
+              "label": "Demand",
+              "value": "demand"
+            },
+            {
+              "label": "Sales proxy",
+              "value": "sales"
+            }
+          ]
+        }
+      },
+      "inputs": [
+        "dataframe"
+      ],
+      "outputs": [
+        "inventory_result"
+      ]
     }
   },
   "categories": {

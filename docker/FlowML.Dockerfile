@@ -5,6 +5,7 @@ RUN --mount=type=secret,id=flowml-build-ca \
     if [ -s /run/secrets/flowml-build-ca ]; then export npm_config_cafile=/run/secrets/flowml-build-ca; fi; \
     npm ci --no-audit --no-fund
 COPY frontend/ ./
+COPY shared/ /app/shared/
 RUN npm run build
 
 FROM nginx:alpine AS frontend
