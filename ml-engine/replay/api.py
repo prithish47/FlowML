@@ -10,7 +10,7 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .datasets import DatasetError, parse_weekly_csv
+from .datasets import DatasetError, parse_external_forecasts, parse_weekly_csv
 from .simulator import draft_order, simulate
 
 router = APIRouter()
@@ -50,6 +50,7 @@ class InboundOrder(BaseModel):
 
 class CsvRequest(Scenario):
     csv: Annotated[str, Field(min_length=1, max_length=250000)]
+    forecast_csv: Annotated[str, Field(max_length=150000)] | None = None
     columns: CsvColumns
     quantity_kind: Literal["demand", "sales"]
     confirm_no_inbound: bool = False
@@ -61,7 +62,7 @@ class CsvRequest(Scenario):
     evaluation_end: Annotated[str, Field(pattern=r"^\d{4}-\d{2}-\d{2}$")] | None = None
 
 
-def replay(assumptions, label, weeks, demand, warnings, evaluation=None):
+def replay(assumptions, label, weeks, demand, warnings, evaluation=None, external=None):
     date_strings = [week.isoformat() for week in weeks]
     start, end = evaluation or (4, len(weeks) - 1)
     period = {"start": date_strings[start], "end": date_strings[end]}
@@ -90,6 +91,8 @@ def replay(assumptions, label, weeks, demand, warnings, evaluation=None):
         "evaluation_period": period,
         "baseline": baseline,
         "forecast": forecast,
+        "external_forecast": simulate(replay_weeks, replay_demand, assumptions, use_forecast=True, external=external)
+        if external is not None else None,
         "delta": {
             "cost": forecast_summary["cost"] - fixed["cost"]
             if fixed.get("cost") is not None and forecast_summary["cost"] is not None else None,
@@ -126,6 +129,12 @@ def run_csv(request: CsvRequest):
         end = dates.index(request.evaluation_end) if request.evaluation_end else len(weeks) - 1
         if start > end:
             raise DatasetError("The end week must be on or after the start week.", "evaluation_end")
+        external = parse_external_forecasts(request.forecast_csv, sku) if request.forecast_csv else None
+        if external is not None:
+            for week in weeks[start:end + 1]:
+                if week not in external:
+                    raise DatasetError(f"No forecast issued before the week of {week} for {sku}.",
+                                       "forecast_csv")
         for order in request.initial_inbound:
             try:
                 arrival = date.fromisoformat(order.arrival)
@@ -140,16 +149,25 @@ def run_csv(request: CsvRequest):
             "row": getattr(error, "row", None),
             "msg": str(error),
         }]) from error
-    assumptions = request.model_dump(exclude={"csv"})
+    assumptions = request.model_dump(exclude={"csv", "forecast_csv"})
     warnings = ["Historical replay uses a reconstructed policy and fixed lead time."]
     if request.quantity_kind == "sales":
         warnings.append("Exploratory: sales can understate demand during stockouts. Treat the order as a draft.")
         assumptions.update(holding_cost=None, shortage_cost=None)
     if request.parent_run_id:
         warnings.append("Exploratory: this scenario was forked from a prior run.")
-    result = replay(assumptions, sku, weeks, demand, warnings, evaluation=(start, end))
+    result = replay(assumptions, sku, weeks, demand, warnings, evaluation=(start, end), external=external)
     if request.current_stock is not None:
         result["draft"] = draft_order(weeks, demand, assumptions)
+        next_week = result["draft"]["week"]
+        if external and next_week in external:
+            from math import ceil
+            forecast = external[next_week]["units"]
+            target = ceil(forecast * (request.lead_time + 1)) + request.safety_stock
+            result["external_draft"] = {
+                "forecast": forecast, "issued": external[next_week]["issued"], "target": target,
+                "ordered": max(0, target - request.current_stock - request.current_inbound),
+            }
     return result
 
 

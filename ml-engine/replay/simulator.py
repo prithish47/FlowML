@@ -28,7 +28,7 @@ def draft_order(weeks, demand, assumptions):
     }
 
 
-def simulate(weeks, demand, assumptions, use_forecast):
+def simulate(weeks, demand, assumptions, use_forecast, external=None):
     on_hand = assumptions["initial_stock"]
     lead_time = assumptions["lead_time"]
     inbound = {}
@@ -39,10 +39,11 @@ def simulate(weeks, demand, assumptions, use_forecast):
     for index in range(4, len(weeks)):
         week = weeks[index]
         history = demand[index - 4:index]
-        forecast = trailing_forecast(tuple(history))
+        imported = external.get(week) if external is not None else None
+        forecast = imported["units"] if imported else trailing_forecast(tuple(history))
         target = assumptions["baseline_target"]
         if use_forecast:
-            target = forecast_target(history, assumptions)
+            target = ceil(forecast * (lead_time + 1)) + assumptions["safety_stock"]
 
         opening = on_hand
         received = inbound.pop(week, 0)
@@ -69,8 +70,8 @@ def simulate(weeks, demand, assumptions, use_forecast):
             "forecast_inputs": [
                 {"week": date, "demand": units}
                 for date, units in zip(weeks[index - 4:index], history)
-            ] if use_forecast else [],
-            "forecast_cutoff": weeks[index - 1] if use_forecast else None,
+            ] if use_forecast and not imported else [],
+            "forecast_cutoff": imported["issued"] if imported else weeks[index - 1] if use_forecast else None,
             "target": target, "ordered": ordered, "arrival": arrival,
             "demand": observed, "fulfilled": fulfilled, "lost": lost,
             "closing_stock": on_hand, "holding_cost": holding,

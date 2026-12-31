@@ -50,3 +50,38 @@ def parse_weekly_csv(content, columns):
     if weeks[-1] > date.max - timedelta(weeks=13):
         raise DatasetError("Use dates that leave room for supplier arrivals.")
     return sku, weeks, [records[week] for week in weeks]
+
+
+def parse_external_forecasts(content, sku):
+    """Keep the latest forecast issued before each target week began."""
+    reader = csv.DictReader(StringIO(content.lstrip("\ufeff"), newline=""), strict=True)
+    columns = {"sku", "issued_on", "week_start", "forecast_units"}
+    headers = reader.fieldnames or []
+    if not columns <= set(headers) or len(headers) != len(set(headers)):
+        raise DatasetError("Required forecast columns: sku, issued_on, week_start, forecast_units.", "forecast_csv")
+    forecasts = {}
+    seen = set()
+    for row in reader:
+        line = reader.line_num
+        if None in row or any(value is None for value in row.values()):
+            raise DatasetError("Forecast row does not match the header.", "forecast_csv", line)
+        if row["sku"].strip() != sku:
+            continue
+        try:
+            issued = date.fromisoformat(row["issued_on"].strip())
+            week = date.fromisoformat(row["week_start"].strip())
+            quantity = float(row["forecast_units"])
+            if (issued.isoformat() != row["issued_on"].strip() or week.isoformat() != row["week_start"].strip()
+                    or not 0 <= quantity <= 1000000 or week.weekday() != 0):
+                raise ValueError
+        except ValueError:
+            raise DatasetError("Use YYYY-MM-DD dates, a Monday target and a nonnegative forecast up to 1,000,000.",
+                               "forecast_csv", line) from None
+        if issued >= week:
+            continue
+        if (week, issued) in seen:
+            raise DatasetError("Duplicate forecast for the same SKU, target and issue date.", "forecast_csv", line)
+        seen.add((week, issued))
+        if week not in forecasts or issued > forecasts[week]["issued"]:
+            forecasts[week] = {"issued": issued, "units": quantity}
+    return forecasts
