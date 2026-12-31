@@ -205,3 +205,11 @@ Open `/replay/batch` to load a CSV containing up to 25 SKUs. Use the same invent
 In the single-SKU CSV workspace, open the starter demand CSV and the matching forecast CSV, or import files from your spreadsheet or forecasting tool. Use `sku,issued_on,week_start,forecast_units` for forecasts. Use ISO calendar dates, with Monday as the first day of the target week. FlowML selects the latest issue date strictly before each evaluation week starts and reports missing coverage. Select a shorter evaluation period if needed.
 
 The imported policy uses the forecast as a weekly rate over the same lead and review window as the rolling policy. Inspect the largest order differences and export all three ledgers. For a draft order, enter current stock and inbound units. If an eligible forecast exists for the next week, you can choose it, override the suggested quantity, record why, and export the draft. Reviews are saved in the current browser. After refreshing the demand CSV, the review compares the prior recorded forecast with observed demand or sales where the SKU and week match. Drafts do not place orders.
+
+### Inventory workflows and supplier limits
+
+The **Inventory Replay** node connects to a raw weekly CSV in the visual editor. It uses the same engine as the inventory workspace. From a completed CSV scenario, sign in and choose **Create visual pipeline** to save a ready-to-run graph. The editor's **Evaluation** tab shows the order-policy summaries and lets you download the ledger.
+
+In weekly review, enter the units per pack and any supplier minimum or maximum. The draft rounds up to complete packs, then respects the maximum in complete packs. It flags a capped recommendation that leaves part of the target uncovered. Overrides must be zero or a whole-pack quantity within those limits. Saves create individual browser-local revisions. Forecast scoring uses only a revision recorded before the observed week began, and a historical draft is labeled retrospective.
+
+See [inventory verification](docs/inventory-verification.md) for test commands, results, and deployment limits.
